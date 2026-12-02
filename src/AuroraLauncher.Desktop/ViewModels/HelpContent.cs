@@ -18,12 +18,20 @@ public static class HelpContent
     /// <summary>Round number of the newest entry in <see cref="Changelog"/> —
     /// bump together with the changelog entry; drives the one-time "已更新"
     /// startup toast (dismissed permanently once the user opens the page).</summary>
-    public const int LatestChangelogRound = 111;
+    public const int LatestChangelogRound = 112;
     /// <summary>更新日志（说人话版本：无技术名词、用户视角）——独立页面
     /// 「更新日志」使用；模板见 docs/release-notes-template.md。
     /// 每轮发布时在此置顶新增一条。</summary>
     public static IEnumerable<HelpTopicVM> Changelog() => new[]
     {
+        new HelpTopicVM
+        {
+            Category = "更新日志", Glyph = "\uE777", Title = "【第 112 轮更新】下载引擎稳定性全面加固",
+            Summary = "修复续传、看门狗、重试与并发等多方面问题",
+            Body = "1) 修复断点续传在服务器返回异常 Range 响应时的错位问题——此前极端情况下可能拿到内容错位的文件。\n\n" +
+                   "2) 排队中的任务和慢速单文件下载不再被误判为卡死；网络重试次数按设计真正生效；取消任务更干净，不会卡住队列。\n\n" +
+                   "3) 下载完成后改为单步原子替换，异常中断时不会再留下「目标文件已删除」的空窗。"
+        },
         new HelpTopicVM
         {
             Category = "更新日志", Glyph = "\uE777", Title = "【第 111 轮更新】网络诊断加入下载速率，下载总进度实时跟随任务",

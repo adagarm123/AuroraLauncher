@@ -194,6 +194,19 @@ public static class DownloadResidue
                     keptBytes += file.Bytes;
                     continue;
                 }
+                // Round-112 (L3): close the TOCTOU window — a job may have
+                // started writing between the IsActive check and the delete.
+                // An exclusive open fails while the engine holds .part open.
+                try
+                {
+                    using var probe = new FileStream(file.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException)
+                {
+                    kept++;
+                    keptBytes += file.Bytes;
+                    continue;
+                }
                 var size = new FileInfo(file.Path).Length;
                 File.Delete(file.Path);
                 deleted++;

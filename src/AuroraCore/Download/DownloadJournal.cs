@@ -80,6 +80,14 @@ public static class DownloadJournal
     public static void Complete(string destination)
     {
         if (string.IsNullOrWhiteSpace(destination)) return;
+        // Round-112: Record() skips update/ files; writing "-" for them made
+        // the journal grow monotonically with zero recovery value.
+        var root = LauncherConfig.Instance.RootDirectory;
+        if (!string.IsNullOrEmpty(root))
+        {
+            var updateDir = Path.Combine(root, "update");
+            if (destination.StartsWith(updateDir, StringComparison.OrdinalIgnoreCase)) return;
+        }
         Interlocked.Increment(ref _pending);
         Queue.Enqueue("-\t" + Clean(destination));
         EnsureWriter();
@@ -247,8 +255,10 @@ public static class DownloadJournal
             {
                 signal.Wait(250);
                 signal.Reset();
-                if (Queue.IsEmpty) continue;
-
+                // Round-112: compaction must run even when the append queue is
+                // empty — that is the COMMON case at startup (Load() schedules
+                // compaction before any download exists). Checking Queue first
+                // used to skip compaction forever until the next download.
                 var path = _path ??= PathFor(LauncherConfig.Instance.RootDirectory);
 
                 // Compaction runs first, under the same lock as appends: write

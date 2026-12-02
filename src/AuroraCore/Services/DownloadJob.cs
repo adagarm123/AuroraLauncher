@@ -79,12 +79,14 @@ public sealed class DownloadJob : INotifyPropertyChanged
         var list = stages.ToList();
         _stageCount = list.Count;
         _stageIndex = -1;
+        // Round-112 (L1): publish the label on the CALLING (background) thread
+        // so a concurrent Report never reads a stale value set later by the UI
+        // dispatcher closure.
+        _stageLabel = "";
         _post(() =>
         {
             Stages.Clear();
             foreach (var (key, label) in list) Stages.Add(new JobStage(key, label));
-            _stageLabel = _stageIndex >= 0 && _stageIndex < Stages.Count
-                ? Stages[_stageIndex].Label : "";
             Raise(nameof(Stages));
             PushNow();
         });
@@ -107,6 +109,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
         }
         if (idx < 0) return;
         _stageIndex = idx;
+        // Round-112 (L1): synchronously publish the label for Report's
+        // background-thread reads (the dispatcher closure only updates UI).
+        _stageLabel = idx < Stages.Count ? Stages[idx].Label : "";
         _post(() =>
         {
             for (var i = 0; i < Stages.Count; i++)
@@ -116,7 +121,6 @@ public sealed class DownloadJob : INotifyPropertyChanged
                 else if (i == idx) { st.State = "Running"; st.PercentText = null; }
                 else { st.State = "Pending"; st.PercentText = null; }
             }
-            _stageLabel = idx >= 0 && idx < Stages.Count ? Stages[idx].Label : "";
             PushNow();
         });
     }
@@ -257,6 +261,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
     /// throttled push reaches the UI thread.</summary>
     public void Report(DownloadProgress p)
     {
+        // Round-112: a late callback from a cancelled/finished job must not
+        // overwrite the row with Display(..., finished:true) == 100%.
+        if (IsFinished) return;
         Touch();
         EnsureRunning();
         if (p.TotalFiles > 0)

@@ -58,7 +58,11 @@ public static class JobWatchdogPolicy
     public const int FileStallSeconds = 120;
 
     public static bool IsFileProgressStalled(DateTime lastFileCompletedUtc, DateTime nowUtc, int trackedTotalFiles)
-        => trackedTotalFiles > 0 && (nowUtc - lastFileCompletedUtc).TotalSeconds >= FileStallSeconds;
+        // Round-112 (H2): a ONE-file batch has no file-completion event to
+        // advance this counter (it stays 0/1 for the whole transfer), so the
+        // rule was aborting slow-but-alive 300 MB single files at 120 s.
+        // Byte-quiet watchdog covers those; this rule is multi-file only.
+        => trackedTotalFiles > 1 && (nowUtc - lastFileCompletedUtc).TotalSeconds >= FileStallSeconds;
 
     public static string FileStalledMessage(DateTime lastFileCompletedUtc, DateTime nowUtc,
         int completedFiles, int totalFiles)

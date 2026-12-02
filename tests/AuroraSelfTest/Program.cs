@@ -6465,6 +6465,84 @@ internal static class Program
                 "设置页必须展示下载速率条与数值");
         });
 
+        Check("第 112 轮：下载引擎审查问题全部修复（续传/看门狗/重试/计数/测速）", () =>
+        {
+            string Read(string p) => File.ReadAllText(Path.Combine(FindSourceRoot()!, p));
+            var eng = Read("src/AuroraCore/Download/DownloadEngine.cs").Replace("\r\n", "\n");
+            var now = DateTime.UtcNow;
+
+            // C1: resume mismatch must reset BOTH offset variables.
+            var idx = eng.IndexOf("Content-Range mismatch; restarting from scratch");
+            var tail = eng.Substring(idx, Math.Min(1200, eng.Length - idx));
+            Assert(tail.Contains("existing = 0"), "Content-Range 不匹配必须重置 existing，否则错位文件被提交");
+            // H5: give-up is terminal.
+            Assert(eng.Contains("catch (IntegrityGiveUpException) { throw; }") &&
+                   eng.Contains("class IntegrityGiveUpException"),
+                "hash 放弃异常必须被 catch 过滤器排除，不能用损坏 .part 继续续传");
+            // H3: route changes must not consume the attempt budget.
+            var compensations = System.Text.RegularExpressions.Regex.Matches(eng, @"attempt--;").Count;
+            Assert(compensations >= 2, "直连与换线路必须抵消 for 循环的 attempt++");
+            // H4: Retry-After honoured + capped.
+            Assert(eng.Contains("RetryAfter") && eng.Contains("8000"), "429 必须遵守 Retry-After 且封顶等待");
+            // M1/M2: atomic move + success-only completed count.
+            Assert(!eng.Contains("if (File.Exists(dest)) File.Delete(dest);\n                File.Move(part, dest") &&
+                   eng.Contains("ProcessedFiles { get; set; }") &&
+                   eng.Contains("progress.CompletedFiles = completed - failed"),
+                "提交必须单步原子替换，成功计数不得包含失败文件");
+            // Scheduling cancel must drain started tasks.
+            Assert(eng.Contains("foreach (var t in tasks) { try { await t.ConfigureAwait(false); } catch { } }"),
+                "调度阶段取消必须等待已启动任务，避免孤儿任务与 semaphore 泄漏");
+
+            // H2: single-file batches are not subject to the file-stall rule.
+            Assert(!JobWatchdogPolicy.IsFileProgressStalled(now.AddSeconds(-121), now, 1),
+                "单文件长时间无文件完成不算停滞");
+            Assert(JobWatchdogPolicy.IsFileProgressStalled(now.AddSeconds(-121), now, 2),
+                "多文件批次仍适用停滞判定");
+            // H1: queued jobs skipped by watchdog.
+            var vm = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.cs").Replace("\r\n", "\n");
+            Assert(vm.Contains("if (!job.SlotHeld) continue;"),
+                "未拿到槽位的排队任务不得被看门狗误杀");
+            // H6: slot claim serialized.
+            var mgr = Read("src/AuroraCore/Services/DownloadJobManager.cs").Replace("\r\n", "\n");
+            Assert(mgr.Contains("lock (_gate)\n        {\n            if (job.Token.IsCancellationRequested)") &&
+                   mgr.Contains("lock (_gate)\n        {\n            job.Cancel();"),
+                "槽位认领与取消必须在同一 gate 内同步");
+
+            // SlowTransferWatcher one-shot latch.
+            var t = DateTimeOffset.UtcNow;
+            var w = new SlowTransferWatcher(minBytesPerSec: 16000, window: TimeSpan.FromSeconds(1),
+                windowsToAbort: 2, clock: () => t);
+            var fired = 0;
+            for (var i = 0; i < 6; i++) { t = t.AddSeconds(1); if (w.OnSample(1000)) fired++; }
+            // windowsToAbort=2, 6 samples: without the latch reset the count
+            // grows 2,3,4,5,6 -> fires 5 times; with reset it fires at 2,4,6.
+            Assert(fired == 3, $"慢速判定必须一次性后重置（实际 {fired} 次，未修复会是 5）");
+
+            // Network layer: partial samples, tag derivation, independent throughput.
+            var probe = Read("src/AuroraCore/Utils/NetworkProbe.cs").Replace("\r\n", "\n");
+            Assert(probe.Contains("catch (OperationCanceledException) when (!ct.IsCancellationRequested)") &&
+                   probe.Contains("AcceptEncoding.Clear()") && probe.Contains("identity"),
+                "测速超时必须保留已采样字节且禁用解压");
+            Assert(probe.Contains("BuildInfo.CurrentRound - 86"), "测速回退 tag 必须随轮次推导");
+            Assert(probe.IndexOf("var speed = await MeasureThroughputAsync") <
+                   probe.IndexOf("return speed.HasValue"), "测速不得依赖延迟探测成功");
+            Assert(probe.Contains("ReferenceEquals(_inFlight, flight)") &&
+                   probe.Contains("ProbeOnceAsync(CancellationToken.None)"),
+                "共享探测不得绑定首个调用者的 token");
+            Assert(probe.Contains("http.DirectClient"), "探测必须在全不可达时用直连补测");
+            // HttpClient lifecycle.
+            var http = Read("src/AuroraCore/Utils/HttpClientFactory.cs").Replace("\r\n", "\n");
+            Assert(http.Contains("lock (_lock)\n            {\n                return _directClient ??=") &&
+                   http.Contains("_retiredClient?.Dispose()"),
+                "DirectClient 必须加锁创建，旧 client 延迟释放");
+            // Journal: compaction on empty queue + no "-" line for untracked files.
+            var journal = Read("src/AuroraCore/Download/DownloadJournal.cs").Replace("\r\n", "\n");
+            Assert(!journal.Contains("if (Queue.IsEmpty) continue;"),
+                "空队列时也必须处理启动压缩");
+            Assert(eng.Contains("if (DownloadJournal.ShouldTrack(entry)) DownloadJournal.Complete(dest)"),
+                "未被跟踪的小文件不得写无用完成行");
+        });
+
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);
     }
 }

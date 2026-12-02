@@ -39,3 +39,4 @@
 | [ADR-0031](ADR-0031-host-retry-and-honest-ui.md) | 主源三次重试 + 下载界面如实显示（逐条目重试预算、主机标签、p.Message 上屏） | 已采纳（含防线测试） |
 | [ADR-0032](ADR-0032-network-diagnostics.md) | 设置页三源网络诊断与图形化测速（并行 HEAD 探测、纯函数归一化、中性化文档） | 已采纳（含防线测试） |
 | [ADR-0033](ADR-0033-throughput-and-live-aggregate.md) | 下载速率采样与总进度实时跟随（512KB 限时采样、清单解析 URL、单任务镜像/多任务综合） | 已采纳（含防线测试） |
+| [ADR-0034](ADR-0034-download-engine-audit-fixes.md) | 下载引擎审查问题全修复 + 审查方法论升级（回路/时序/语义审读清单，20+ 断言） | 已采纳（含防线测试） |

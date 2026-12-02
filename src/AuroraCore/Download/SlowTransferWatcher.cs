@@ -67,6 +67,11 @@ public sealed class SlowTransferWatcher
         var avg = _samples.Count == 0 ? 0 : _samples.Average(s => s.Speed);
         LastWindowAverage = avg;
         _slowWindows = avg < _minBytesPerSec ? _slowWindows + 1 : 0;
-        return _slowWindows >= _windowsToAbort;
+        if (_slowWindows < _windowsToAbort) return false;
+        // Round-112: latch is one-shot. Without resetting, every subsequent
+        // slow window returns true again and a reused instance kills the
+        // fallback route on its FIRST slow window.
+        _slowWindows = 0;
+        return true;
     }
 }

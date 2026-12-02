@@ -1635,6 +1635,10 @@ public partial class MainViewModel : ViewModelBase
         foreach (var job in _jobManager.Jobs.ToList())
         {
             if (job.IsFinished) continue;
+            // Round-112 (H1): a job still WAITING for a concurrency slot has no
+            // I/O of its own — the Preparing state's 30 s budget must not be
+            // spent on queue time (a Forge install ahead can take 165 s).
+            if (!job.SlotHeld) continue;
             var limit = JobWatchdogPolicy.TimeoutSeconds(job.State, job.CurrentStageKey);
             var quietStalled = JobWatchdogPolicy.IsStalled(job.LastProgressUtc, now, limit);
             // Round-98: installer-download is ONE jar and installer-run is a

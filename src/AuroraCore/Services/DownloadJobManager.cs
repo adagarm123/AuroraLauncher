@@ -202,15 +202,22 @@ public sealed class DownloadJobManager
             throw;
         }
 
-        if (job.Token.IsCancellationRequested)
+        // Round-112 (H6a): claim the slot atomically w.r.t. Cancel(). Without
+        // this lock, a cancel landing between the check below and SlotHeld=true
+        // saw SlotHeld=false (no release) and we then set it true — leaking the
+        // permit forever until the launcher restarts.
+        lock (_gate)
         {
-            _slots.Release();
-            job.MarkCanceled();
-            throw new OperationCanceledException(job.Token);
+            if (job.Token.IsCancellationRequested)
+            {
+                _slots.Release();
+                job.MarkCanceled();
+                throw new OperationCanceledException(job.Token);
+            }
+            // Round-96: repair jobs stay visibly 准备中 until their first real
+            // stage arrives, instead of flipping to 下载中 with an empty list.
+            job.SlotHeld = true;
         }
-        // Round-96: repair jobs stay visibly 准备中 until their first real
-        // stage arrives, instead of flipping to 下载中 with an empty list.
-        job.SlotHeld = true;
         if (markRunning) job.MarkRunning();
         Version++;
     }
@@ -243,10 +250,16 @@ public sealed class DownloadJobManager
     /// not when the engine's exception reaches the flow) and frees its slot.</summary>
     public void Cancel(DownloadJob job)
     {
-        job.Cancel();
-        if (!job.IsFinished) job.MarkCanceled();
-        ReleaseSlot(job);
-        Version++;
+        // Round-112 (H6a): serialize with StartAsync's claim. Cancel performs
+        // the state change AND slot release under the same gate so the two
+        // cannot interleave into "finished but SlotHeld just became true".
+        lock (_gate)
+        {
+            job.Cancel();
+            if (!job.IsFinished) job.MarkCanceled();
+            ReleaseSlot(job);
+            Version++;
+        }
     }
 
     public void CancelAll()

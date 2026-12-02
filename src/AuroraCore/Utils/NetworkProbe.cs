@@ -79,7 +79,10 @@ public static class NetworkProbe
         lock (Gate)
         {
             if (_latest != null && DateTime.UtcNow - _latestAt < CacheTtl) return _latest;
-            _inFlight ??= ProbeOnceAsync(ct);
+            // Round-112 (M5): the shared probe must not be owned by whichever
+            // caller happened to arrive first — its short-lived token cancelling
+            // would poison every other waiter and leave the cache empty.
+            _inFlight ??= ProbeOnceAsync(CancellationToken.None);
             flight = _inFlight;
         }
         try
@@ -88,7 +91,8 @@ public static class NetworkProbe
         }
         finally
         {
-            lock (Gate) _inFlight = null;
+            // Round-112 (M5): only clear OUR flight; a new one may have started.
+            lock (Gate) { if (ReferenceEquals(_inFlight, flight)) _inFlight = null; }
         }
     }
 
@@ -184,8 +188,10 @@ public static class NetworkProbe
         };
         var tasks = hosts.Select(async h =>
         {
+            // Round-112 (M4): latency and throughput are independent. A host
+            // that rejects HEAD (GitHub releases) can still serve the release
+            // asset — tying them together reported "不可达" on a usable host.
             var row = await MeasureAsync(h.Name, h.PingUrl, timeoutSec, ct).ConfigureAwait(false);
-            if (!row.Ok) return row;
             var speed = await MeasureThroughputAsync(h.SpeedUrl, ct).ConfigureAwait(false);
             return speed.HasValue ? row.WithSpeed(speed.Value) : row;
         }).ToArray();
@@ -199,7 +205,9 @@ public static class NetworkProbe
     private static async Task<(string Primary, string Fallback)> ResolveFeedUrlsAsync(CancellationToken ct)
     {
         var cnbRepo = Environment.GetEnvironmentVariable("AURORA_CNB_REPO") ?? "AuroraLauncher-2026/AuroraLauncher";
-        var tag = "v1.12.24";
+        // Round-112: derive from the CURRENT round instead of a tag frozen at
+        // one release. Release numbering: minor = round - 86 (108 -> v1.12.22).
+        var tag = $"v1.12.{Math.Max(1, BuildInfo.CurrentRound - 86)}";
         var fallbackPrimary = $"https://cnb.cool/{cnbRepo}/-/releases/download/{tag}/AuroraLauncher.exe";
         var fallbackBackup = $"https://github.com/adagarm123/AuroraLauncher/releases/download/{tag}/AuroraLauncher.exe";
         try
@@ -229,20 +237,27 @@ public static class NetworkProbe
     private static async Task<double?> MeasureThroughputAsync(string url, CancellationToken ct)
     {
         const int maxBytes = 512 * 1024;
+        // Round-112 (M3): one deadline for the WHOLE sample (connect + headers
+        // + body) and keep bytes already received when it fires — otherwise a
+        // 1.9 s header wait throws away the last 0.1 s of perfectly good data.
+        var sw = Stopwatch.StartNew();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(2));
+        long total = 0;
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(2));
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, maxBytes - 1);
+            // Round-112: identity encoding — decompression would inflate the
+            // byte count for compressible assets and overstate throughput.
+            req.Headers.AcceptEncoding.Clear();
+            req.Headers.AcceptEncoding.Add(new System.Net.Http.Headers.StringWithQualityHeaderValue("identity"));
             using var resp = await HttpClientFactory.Instance.Client.SendAsync(req,
                 HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode && resp.StatusCode != System.Net.HttpStatusCode.PartialContent)
                 return null;
             await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
             var buffer = new byte[32 * 1024];
-            var sw = Stopwatch.StartNew();
-            long total = 0;
             while (total < maxBytes)
             {
                 var want = (int)Math.Min(buffer.Length, maxBytes - total);
@@ -250,10 +265,11 @@ public static class NetworkProbe
                 if (read <= 0) break;
                 total += read;
             }
-            sw.Stop();
-            return sw.Elapsed.TotalSeconds > 0 && total > 0 ? total / sw.Elapsed.TotalSeconds : null;
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* deadline: use partial */ }
         catch { return null; }
+        sw.Stop();
+        return sw.Elapsed.TotalSeconds > 0 && total > 0 ? total / sw.Elapsed.TotalSeconds : null;
     }
 
     private static async Task<HostDiagnostic> MeasureAsync(string name, string url,
@@ -345,6 +361,20 @@ public static class NetworkProbe
         await Task.WhenAll(offTask, mirTask).ConfigureAwait(false);
         var (offOk, offMs) = await offTask.ConfigureAwait(false);
         var (mirOk, mirMs) = await mirTask.ConfigureAwait(false);
+        // Round-112 (M6): a dead proxy makes BOTH routes look unreachable via
+        // the primary client, but the download path would fall back to direct.
+        // Re-probe through DirectClient when nothing answered to keep the
+        // auto-route decision consistent with real download behaviour.
+        if (!offOk && !mirOk)
+        {
+            var directOff = await Timed(http.DirectClient, official, perProbeTimeoutSec, ct).ConfigureAwait(false);
+            var directMir = await Timed(http.DirectClient, mirrorUrl, perProbeTimeoutSec, ct).ConfigureAwait(false);
+            if (directOff.Ok || directMir.Ok)
+            {
+                offOk = directOff.Ok; offMs = directOff.Ms;
+                mirOk = directMir.Ok; mirMs = directMir.Ms;
+            }
+        }
         return new ProbeResult(offOk, offMs, mirOk, mirMs);
     }
 }

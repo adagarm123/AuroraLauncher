@@ -25,6 +25,10 @@ public class DownloadProgress
     public int TotalFiles { get; set; }
     public int CompletedFiles { get; set; }
     public int FailedFiles { get; set; }
+    /// <summary>Round-112 (M2): successful+failed. "Remaining" uses this;
+    /// CompletedFiles must stay success-only so the bar never claims 100%
+    /// while required files failed.</summary>
+    public int ProcessedFiles { get; set; }
     public int ActiveTasks { get; set; }
     public long TotalBytes { get; set; }
     public long DownloadedBytes { get; set; }
@@ -94,8 +98,9 @@ public sealed class DownloadEngine
 
         void Report(DownloadEntry? cur, string? msg = null)
         {
-            progress.CompletedFiles = completed;
+            progress.CompletedFiles = completed - failed;   // success only
             progress.FailedFiles = failed;
+            progress.ProcessedFiles = completed;            // success + failed
             progress.DownloadedBytes = downloadedBytes;
             progress.Current = cur;
             progress.Message = msg;
@@ -107,14 +112,22 @@ public sealed class DownloadEngine
                 progress.SpeedBytesPerSec = db / dt;
                 lastSample = (progress.DownloadedBytes, now);
             }
-            onProgress?.Invoke(progress);
+            // Round-112: a UI callback exception must never masquerade as a
+            // network fault and trigger route switches / retries.
+            try { onProgress?.Invoke(progress); }
+            catch (Exception ex) { _log.Warn("Download", $"Progress callback failed: {ex.Message}"); }
         }
 
         var tasks = new List<Task>();
+        try
+        {
         foreach (var entry in list)
         {
             await sem.WaitAsync(ct).ConfigureAwait(false);
             progress.ActiveTasks++;
+            // Round-112: do NOT pass ct to Task.Run — a cancel between the
+            // WaitAsync success and the delegate start would skip the finally
+            // and leak one semaphore permit forever.
             var t = Task.Run(async () =>
             {
                 try
@@ -142,9 +155,10 @@ public sealed class DownloadEngine
                     progress.ActiveTasks--;
                     Report(null);
                 }
-            }, ct);
+            });
             tasks.Add(t);
         }
+
         try
         {
             await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -152,6 +166,15 @@ public sealed class DownloadEngine
         catch (OperationCanceledException)
         {
             _log.Warn("Download", "Download cancelled by user; cleaning up incomplete .part files.");
+            CleanupPartFiles(list);
+            throw;
+        }
+        }
+        // Round-112: a cancel DURING scheduling (WaitAsync above) used to skip
+        // both the WhenAll catch and .part cleanup, and could leak a permit.
+        catch (OperationCanceledException)
+        {
+            foreach (var t in tasks) { try { await t.ConfigureAwait(false); } catch { } }
             CleanupPartFiles(list);
             throw;
         }
@@ -251,6 +274,9 @@ public sealed class DownloadEngine
 
         var maxAttempts = entry.MaxAttempts > 0 ? entry.MaxAttempts : 5;
         var switchedRoute = false;
+        // Round-112: keep the effective URL local. Mutating entry.Url leaked a
+        // caller-owned object's route choice into later batches and the journal.
+        var currentUrl = entry.Url;
         // Round-106 (M4): metadata requests already hedge proxy/direct, but
         // byte downloads always used the primary client. On the first failure
         // try the direct (proxy-bypassing) client too — orthogonal to the host
@@ -266,7 +292,7 @@ public sealed class DownloadEngine
             try
             {
                 long startOffset = existing;
-                using var req = new HttpRequestMessage(HttpMethod.Get, entry.Url);
+                using var req = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                 bool resume = startOffset > 0;
                 if (resume) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(startOffset, null);
 
@@ -276,8 +302,15 @@ public sealed class DownloadEngine
 
                 if ((int)resp.StatusCode == 429)
                 {
-                    // Rate limited: wait then retry.
-                    await Task.Delay(2000 * attempt, ct).ConfigureAwait(false);
+                    // Round-112 (H4): honour Retry-After when present, but cap
+                    // the wait so a hostile/broken server cannot stall the
+                    // batch for minutes. 429 still consumes an attempt.
+                    var retryAfter = resp.Headers.RetryAfter?.Delta ?? TimeSpan.Zero;
+                    var waitMs = (int)Math.Clamp(
+                        retryAfter.TotalMilliseconds > 0 ? retryAfter.TotalMilliseconds : 2000 * attempt,
+                        500, 8000);
+                    onStatus?.Invoke($"服务器限流，等待 {waitMs / 1000.0:0.0}s 后重试 ({attempt}/{maxAttempts})：{entry.DisplayName ?? entry.Url}");
+                    await Task.Delay(waitMs, attemptCts.Token).ConfigureAwait(false);
                     continue;
                 }
                 if ((int)resp.StatusCode == 416)
@@ -308,6 +341,13 @@ public sealed class DownloadEngine
                     _log.Warn("Download", $"Resume invalidated for {entry.DisplayName ?? entry.Url}: Content-Range mismatch; restarting from scratch.");
                     TryDeletePart(part);
                     startOffset = 0;
+                    // Round-112 (C1): the loop re-reads `existing` at the top of
+                    // every attempt. Without resetting it we re-send the SAME
+                    // stale Range next round, append bytes starting at N into
+                    // the freshly deleted empty .part, and silently commit a
+                    // file missing its first N bytes (fatal for entries with
+                    // no hash/size, where Unverifiable is accepted).
+                    existing = 0;
                     continue;
                 }
                 if (!append && startOffset > 0)
@@ -355,7 +395,10 @@ public sealed class DownloadEngine
                     // server-side file itself changed, retrying forever is
                     // pointless. Cap consecutive hash failures per file.
                     if (hashFailures >= maxHashFailures)
-                        throw new IOException($"Hash mismatch {hashFailures}x in a row for {entry.DisplayName ?? entry.Url} — server-side file may have changed; giving up on this file.");
+                        // Round-112 (H5): dedicated type so the broad retry
+                        // catch below cannot swallow this deliberate give-up.
+                        throw new IntegrityGiveUpException(
+                            $"Hash mismatch {hashFailures}x in a row for {entry.DisplayName ?? entry.Url} — server-side file may have changed; giving up on this file.");
 
                     if (attempt < maxAttempts)
                     {
@@ -369,14 +412,20 @@ public sealed class DownloadEngine
                         $"(expected {entry.ExpectedSha1 ?? "sha1 n/a"}, {entry.ExpectedSize?.ToString() ?? "size n/a"} bytes)");
                 }
 
-                // Atomic commit.
-                if (File.Exists(dest)) File.Delete(dest);
+                // Round-112 (M1): single atomic replace. The old two-step
+                // Delete-then-Move left NO playable file if the process died in
+                // between — fatal for self-update (the running EXE). File.Move
+                // with overwrite uses MoveFileEx(REPLACE_EXISTING) on Windows.
                 File.Move(part, dest, overwrite: true);
-                DownloadJournal.Complete(dest);
+                // Round-112: only files Record() tracked need a "-" line.
+                if (DownloadJournal.ShouldTrack(entry)) DownloadJournal.Complete(dest);
                 _log.Trace("Download", $"Done: {entry.DisplayName ?? dest}");
                 return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            // Round-112 (H5): a deliberate integrity give-up is terminal —
+            // retrying it would keep appending to a known-corrupt .part.
+            catch (IntegrityGiveUpException) { throw; }
             catch (Exception ex) when (attempt < maxAttempts)
             {
                 // Round-106 (M4): a failed request over the proxy-backed client
@@ -388,22 +437,30 @@ public sealed class DownloadEngine
                         $"主线路失败，改用直连重试 {entry.DisplayName ?? entry.Url}: {ex.Message}");
                     onStatus?.Invoke($"直连重试：{entry.DisplayName ?? entry.Url}");
                     if (File.Exists(part)) existing = new FileInfo(part).Length;
-                    continue; // same attempt budget, bypass the proxy this time
+                    // Round-112 (H3): a proxy→direct route change is a SUB-try
+                    // within the same attempt, not a fresh attempt. Compensate
+                    // the for-loop increment so MaxAttempts=3 really means three
+                    // full tries at the host before giving up.
+                    attempt--;
+                    continue;
                 }
                 // Round-85: Auto mode picked the faster host once; if that host
                 // dies mid-download (DNS blip, RST, VPN came down), the other
                 // route is one assignment away. Forced policies only fall back
                 // for non-core assets — the user asked us not to silently use
                 // the other host for the files that matter.
-                if (!switchedRoute && RouteSwitchAllowed(entry.Url) &&
-                    AlternateRouteUrl(entry.Url) is { } alternate)
+                if (!switchedRoute && RouteSwitchAllowed(currentUrl) &&
+                    AlternateRouteUrl(currentUrl) is { } alternate)
                 {
                     switchedRoute = true;
                     _log.Warn("Download",
                         $"Route failed for {entry.DisplayName ?? entry.Destination}; switching to {HostOf(alternate)}: {ex.Message}");
                     onStatus?.Invoke($"切换线路重试：{entry.DisplayName ?? entry.Url}");
-                    entry.Url = alternate;
-                    continue; // same attempt budget, different host
+                    // Round-112 (H3): route change is a sub-try; do not burn
+                    // the host's attempt budget on it.
+                    currentUrl = alternate;
+                    attempt--;
+                    continue;
                 }
 
                 _log.Warn("Download", $"Attempt {attempt} failed for {entry.DisplayName ?? entry.Url}: {ex.Message}. Retrying...");
@@ -471,4 +528,11 @@ public sealed class DownloadEngine
 public class DownloadException : Exception
 {
     public DownloadException(string message) : base(message) { }
+}
+
+/// <summary>Round-112 (H5): an integrity failure the engine decided is
+/// terminal. Distinct type so the generic retry catch cannot swallow it.</summary>
+public sealed class IntegrityGiveUpException : IOException
+{
+    public IntegrityGiveUpException(string message) : base(message) { }
 }

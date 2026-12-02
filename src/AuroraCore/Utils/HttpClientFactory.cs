@@ -13,6 +13,7 @@ public sealed class HttpClientFactory
     public static HttpClientFactory Instance => _instance;
 
     private HttpClient _client;
+    private HttpClient? _retiredClient;   // Round-112: dispose the PREVIOUS one on next swap
     private HttpClient? _directClient;
     private readonly object _lock = new();
 
@@ -28,7 +29,19 @@ public sealed class HttpClientFactory
     /// <summary>Fallback client that BYPASSES all proxies (direct connection).
     /// Used when the primary route fails — e.g. a dead system proxy or an
     /// unreachable proxy for specific domains.</summary>
-    public HttpClient DirectClient => _directClient ??= BuildClient(ConfigureHandler(null, direct: true));
+    public HttpClient DirectClient
+    {
+        get
+        {
+            // Round-112 (L2): double-checked lock — concurrent first use used
+            // to build several HttpClient/handler pairs and leak their pools.
+            if (_directClient != null) return _directClient;
+            lock (_lock)
+            {
+                return _directClient ??= BuildClient(ConfigureHandler(null, direct: true));
+            }
+        }
+    }
 
     /// <summary>Route candidates in try order: primary, then direct.</summary>
     public IEnumerable<HttpClient> AllClients
@@ -49,6 +62,12 @@ public sealed class HttpClientFactory
         {
             if (_proxyUrl == proxyUrl && _client != null!) return;
             _proxyUrl = proxyUrl;
+            // Round-112: dispose the client retired by the PREVIOUS swap (its
+            // in-flight requests have had a full config cycle to finish), then
+            // retire the current one. Never dispose the one being replaced
+            // immediately — that broke Microsoft login in an earlier round.
+            try { _retiredClient?.Dispose(); } catch { }
+            _retiredClient = _client;
             _client = BuildClient(ConfigureHandler(proxyUrl));
         }
     }
