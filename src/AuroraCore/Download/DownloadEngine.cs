@@ -132,11 +132,21 @@ public sealed class DownloadEngine
             {
                 try
                 {
+                    long fileBytes = 0;
                     await DownloadFileAsync(entry, (deltaBytes) =>
                     {
+                        Interlocked.Add(ref fileBytes, deltaBytes);
                         Interlocked.Add(ref downloadedBytes, deltaBytes);
                         Report(entry);
-                    }, msg => Report(entry, msg), ct).ConfigureAwait(false);
+                    }, msg => Report(entry, msg), ct, () =>
+                    {
+                        // Round-112 (review note): when a .part is invalidated
+                        // and we re-download from zero, subtract ONLY this
+                        // file's contributed bytes so the aggregate progress
+                        // does not drift upward. Other files are untouched.
+                        var rewind = Interlocked.Exchange(ref fileBytes, 0);
+                        if (rewind != 0) Interlocked.Add(ref downloadedBytes, -rewind);
+                    }).ConfigureAwait(false);
                     Interlocked.Increment(ref completed);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -213,8 +223,17 @@ public sealed class DownloadEngine
         if (removed > 0) Logger.Instance.Info("Download", $"Removed {removed} incomplete .part file(s).");
     }
 
-    private async Task DownloadFileAsync(DownloadEntry entry, Action<long> onBytes, Action<string>? onStatus, CancellationToken ct)
+    private async Task DownloadFileAsync(DownloadEntry entry, Action<long> onBytes, Action<string>? onStatus,
+        CancellationToken ct, Action? onRewind = null)
     {
+        // Round-112: invoke whenever the partial file is discarded so the UI's
+        // aggregate byte counter does not include bytes we are about to re-fetch.
+        void DiscardPart(string partPath)
+        {
+            TryDeletePart(partPath);
+            onRewind?.Invoke();
+        }
+
         var dest = entry.Destination;
 
         // Round-87: tell the residue cleaner that this destination is owned for
@@ -268,7 +287,7 @@ public sealed class DownloadEngine
             if (existing > 0 && entry.ExpectedSize is long es && existing >= es)
             {
                 _log.Warn("Download", $"Resume invalidated for {entry.DisplayName ?? entry.Url}: .part size {existing} >= expected {es}; restarting from scratch.");
-                TryDeletePart(part);
+                DiscardPart(part);
                 existing = 0;
             }
 
@@ -319,7 +338,7 @@ public sealed class DownloadEngine
                     // server (fully-sized but corrupt, or stale). Restart from
                     // scratch instead of burning attempts on the same resume.
                     _log.Warn("Download", $"416 for {entry.DisplayName ?? entry.Url}; restarting from scratch.");
-                    try { if (File.Exists(part)) File.Delete(part); } catch { }
+                    DiscardPart(part);
                     existing = 0;
                     continue;
                 }
@@ -339,7 +358,7 @@ public sealed class DownloadEngine
                     !IsResumeOffsetAcceptable(resp.Content.Headers.ContentRange?.ToString(), startOffset))
                 {
                     _log.Warn("Download", $"Resume invalidated for {entry.DisplayName ?? entry.Url}: Content-Range mismatch; restarting from scratch.");
-                    TryDeletePart(part);
+                    DiscardPart(part);
                     startOffset = 0;
                     // Round-112 (C1): the loop re-reads `existing` at the top of
                     // every attempt. Without resetting it we re-send the SAME
@@ -353,7 +372,7 @@ public sealed class DownloadEngine
                 if (!append && startOffset > 0)
                 {
                     // Server ignored Range and sent the whole file; restart.
-                    File.Delete(part);
+                    DiscardPart(part);
                     startOffset = 0;
                 }
                 else if (append)
@@ -404,7 +423,7 @@ public sealed class DownloadEngine
                     {
                         _log.Warn("Download", $"Integrity mismatch for {entry.DisplayName ?? entry.Url}; invalidating resume, retrying from scratch.");
                         onStatus?.Invoke($"校验失败，从头重下 ({attempt}/{maxAttempts})：{entry.DisplayName ?? entry.Url}");
-                        TryDeletePart(part);
+                        DiscardPart(part);
                         existing = 0;
                         continue;
                     }

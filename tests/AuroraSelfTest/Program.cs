@@ -6543,6 +6543,67 @@ internal static class Program
                 "未被跟踪的小文件不得写无用完成行");
         });
 
+        await CheckAsync("第 112 轮回归：续传 Content-Range 冲突后不再携带旧 Range（真实 HTTP 端到端）", async () =>
+        {
+            // Regression for Critical C1: a stale .part (100 bytes) + a server
+            // returning 206 with a CONFLICTING start offset must be retried
+            // from ZERO, not with the same old Range forever.
+            var dir = Path.Combine(Path.GetTempPath(), "AuroraResume_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(dir);
+            var dest = Path.Combine(dir, "payload.bin");
+            File.WriteAllText(dest + ".part", new string('X', 100));
+            var payload = System.Text.Encoding.UTF8.GetBytes("0123456789" + new string('Z', 990));
+            var ranges = new List<string>();
+            var port = 19000 + Random.Shared.Next(0, 500);
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            listener.Start();
+            var server = Task.Run(async () =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    var ctx = await listener.GetContextAsync();
+                    lock (ranges) ranges.Add(ctx.Request.Headers["Range"] ?? "(none)");
+                    if (i == 0)
+                    {
+                        ctx.Response.StatusCode = 206;
+                        ctx.Response.Headers.Add("Content-Range", "bytes 0-999/1000");
+                        var conflict = System.Text.Encoding.UTF8.GetBytes("conflict");
+                        ctx.Response.ContentLength64 = conflict.Length;
+                        await ctx.Response.OutputStream.WriteAsync(conflict);
+                    }
+                    else
+                    {
+                        ctx.Response.ContentLength64 = payload.Length;
+                        await ctx.Response.OutputStream.WriteAsync(payload);
+                    }
+                    ctx.Response.Close();
+                }
+            });
+            try
+            {
+                var engine = new AuroraCore.Download.DownloadEngine(1);
+                await engine.DownloadAsync(new[]
+                {
+                    new AuroraCore.Download.DownloadEntry
+                    {
+                        Url = $"http://127.0.0.1:{port}/payload",
+                        Destination = dest, ExpectedSize = 1000, DisplayName = "resume-regression"
+                    }
+                });
+                await server;
+            }
+            finally { listener.Stop(); }
+            try
+            {
+                Assert(ranges.Count >= 2 && ranges[0] == "bytes=100-" && ranges[1] == "(none)",
+                    $"第二次必须去掉旧 Range（实际：{string.Join(" | ", ranges)}）");
+                Assert(File.Exists(dest) && new FileInfo(dest).Length == 1000,
+                    "最终文件必须完整（1000 字节）");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        });
+
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);
     }
 }

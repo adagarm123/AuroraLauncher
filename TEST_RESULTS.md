@@ -1,7 +1,7 @@
 # 自测结论（AuroraSelfTest）
 
 > 更新于 2026-12-02（第 112 轮）。
-> **上次全绿：2026-12-02 —— Unit 188/188（离线）、All 195/195（含网络集成）。**
+> **上次全绿：2026-12-02 —— Unit 189/189（离线）、All 196/196（含网络集成）。**
 > 运行命令：`dotnet run --project tests/AuroraSelfTest -c Debug [-- --unit|--integration|--all]`
 > 一键脚本：`powershell -File scripts/run-tests.ps1 [-Full]`（CI 见 `.github/workflows/selftest.yml`）
 > 测试分层：**unit（离线，CI 必跑）/ integration（联网，CI 定时跑）/ all**。
