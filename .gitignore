@@ -15,3 +15,19 @@ scripts/signing/private_key.xml
 
 # 本地发布归档（上一版 EXE，约 65 MB，绝不入库）
 artifacts/
+
+# 单目录运行时数据：仓库根目录直接放 EXE 试运行时生成的文件一律不入库。
+# 锚定根目录，不影响 src/ 下同名源码目录。
+/config.json
+/download-journal.log
+/versions/
+/libraries/
+/assets/
+/instances/
+/logs/
+/cache/
+/java/
+/update/
+/backups/
+/diagnostics/
+/portable.txt

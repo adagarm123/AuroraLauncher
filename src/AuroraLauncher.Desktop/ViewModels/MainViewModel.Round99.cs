@@ -73,18 +73,9 @@ public partial class MainViewModel
         // Round-101: this command now belongs to the DEDICATED storage step
         // (step 2/4), which is before the first download. The Java step uses
         // FirstRunJavaNextCommand and no longer applies anything.
-        var choice = FirstRunStoragePolicy.FromPortable(FirstRunPortable);
-        if (FirstRunStoragePolicy.ShouldCreateMarker(choice, IsPortableMode))
-        {
-            var (ok, message) = EnablePortableModeCore("首次启动引导");
-            FirstRunPortableNote = (ok ? "✓ " : "✗ ") + message;
-            if (ok) ShowToast("已启用便携模式，重启启动器后生效");
-        }
-        else
-        {
-            FirstRunPortableNote = FirstRunStoragePolicy.Note(false, IsPortableMode,
-                Environment.ProcessPath ?? "");
-        }
+        // Round-115: single-directory is forced — no marker to create, no
+        // choice to apply. Just carry the one real data root into step 3.
+        FirstRunPortableNote = "单目录模式已启用，数据保存在 " + LauncherConfig.Instance.RootDirectory;
         FirstRunStep = 2;
     }
 

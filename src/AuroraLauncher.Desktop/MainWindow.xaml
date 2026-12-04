@@ -315,7 +315,10 @@
         <!-- ======== 首次启动引导浮层 ======== -->
         <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Panel.ZIndex="130"
               Visibility="{Binding FirstRunWizardVisible, Converter={StaticResource BoolToVis}}">
-            <Border Background="{DynamicResource BgDeepBrush}" Opacity="0.97"/>
+            <!-- Round-115: fully opaque overlay — a 0.97 alpha let the busy
+                 main window bleed through and made the wizard text look washed
+                 out in both light and dark themes. -->
+            <Border Background="{DynamicResource BgDeepBrush}"/>
             <Border Background="Transparent" MaxWidth="620" MaxHeight="520"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Border Style="{StaticResource Card}" Padding="30,26">
@@ -340,19 +343,23 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- 步骤 2/4（第 101 轮）：下载任何文件之前，先决定文件放哪儿 -->
+                        <!-- 步骤 2/4（第 115 轮）：单目录模式的信息页，不再是可选项 -->
                         <StackPanel Visibility="{Binding FirstRunStep1Visible, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="步骤 2 / 4 · 启动器的文件放在哪里？" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,10"/>
-                            <TextBlock Text="这一步在游戏文件下载之前。选定后会在进入下一步时生效；以后仍可在「设置 → 存储」里更改。"
-                                       TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,12"/>
-                            <RadioButton GroupName="FirstRunStorage" Content="系统默认位置（推荐）"
-                                         IsChecked="{Binding FirstRunUseAppData}" Margin="0,0,0,6" FontWeight="SemiBold"/>
-                            <RadioButton GroupName="FirstRunStorage" Content="全部放在启动器 EXE 所在目录（便携模式）"
-                                         IsChecked="{Binding FirstRunUseExeDir}" Margin="0,0,0,8" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding FirstRunStorageSummary}" TextWrapping="Wrap" FontSize="11.5"
-                                       Foreground="{DynamicResource TextMutedBrush}" Margin="18,0,0,6"/>
-                            <TextBlock Text="{Binding FirstRunPortableHint}" TextWrapping="Wrap" FontSize="11"
-                                       Foreground="{DynamicResource TextMutedBrush}" Margin="18,0,0,10"/>
+                            <TextBlock Text="启动器采用单目录模式：配置、实例、缓存、日志、更新暂存都保存在 EXE 所在文件夹。复制到另一台机器时，拷走整个文件夹即可。"
+                                       TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextBodyBrush}" Margin="0,0,0,12"/>
+                            <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="数据目录" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{Binding FirstRunStorageSummary}" TextWrapping="Wrap"
+                                               FontSize="12.5" Foreground="{DynamicResource TextBrush}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="不再写入系统用户目录，也不需要 portable.txt 标记。旧版本留在系统用户目录的数据不会被搬移或删除，启动时只做一次提示。"
+                                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextBodyBrush}" Margin="0,0,0,10"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button Content="下一步：安装游戏" Command="{Binding FirstRunNextCommand}" Padding="18,6"
                                         Style="{StaticResource PrimaryButton}"/>

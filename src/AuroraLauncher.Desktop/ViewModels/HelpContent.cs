@@ -18,12 +18,19 @@ public static class HelpContent
     /// <summary>Round number of the newest entry in <see cref="Changelog"/> —
     /// bump together with the changelog entry; drives the one-time "已更新"
     /// startup toast (dismissed permanently once the user opens the page).</summary>
-    public const int LatestChangelogRound = 114;
+    public const int LatestChangelogRound = 115;
     /// <summary>更新日志（说人话版本：无技术名词、用户视角）——独立页面
     /// 「更新日志」使用；模板见 docs/release-notes-template.md。
     /// 每轮发布时在此置顶新增一条。</summary>
     public static IEnumerable<HelpTopicVM> Changelog() => new[]
     {
+        new HelpTopicVM
+        {
+            Category = "更新日志", Glyph = "\uE777", Title = "【第 115 轮更新】首次引导与文字清晰度同步更新",
+            Summary = "启动引导只讲一个数据位置，深浅色文字更清楚",
+            Body = "1) 首次启动引导中的存储步骤现在直接说明：所有文件都放在启动器所在文件夹，并显示实际位置。原来的“系统默认位置 / 便携模式”选项已经移除，也不需要再创建 portable.txt。\n\n" +
+                   "2) 修复引导页文字发灰的问题：遮罩改为完全不透明，深浅两种配色的正文和次要文字都提高了对比度。"
+        },
         new HelpTopicVM
         {
             Category = "更新日志", Glyph = "\uE777", Title = "【第 114 轮更新】所有文件都放在启动器所在文件夹",

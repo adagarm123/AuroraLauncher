@@ -111,10 +111,10 @@ public partial class MainViewModel
         }
     }
 
-    public string FirstRunStorageSummary => FirstRunStoragePolicy.Describe(
-        FirstRunStoragePolicy.FromPortable(FirstRunPortable),
-        LauncherConfig.Instance.RootDirectory,
-        Environment.ProcessPath ?? "");
+    // Round-115: single-directory is forced — the wizard shows the one real
+    // data root instead of offering a choice that no longer exists.
+    public string FirstRunStorageSummary =>
+        SingleDirectoryPolicy.Describe(LauncherConfig.Instance.RootDirectory);
 
     /// <summary>Step 4/4 exists as a real state so "一键安装" is unambiguously
     /// the step AFTER the storage choice, never a hidden side effect.</summary>

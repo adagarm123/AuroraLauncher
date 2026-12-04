@@ -12,7 +12,8 @@ public partial class UninstallWindow : Window
     private readonly string? _exe;
     private readonly bool _portable;
     private readonly IReadOnlyList<string> _entries;
-    private UninstallPlan _plan;
+    // Assigned by Rebuild() inside the constructor before any handler runs.
+    private UninstallPlan _plan = null!;
 
     public UninstallPlan ResultPlan => _plan;
 
@@ -52,12 +53,12 @@ public partial class UninstallWindow : Window
         TargetList.ItemsSource = _plan.Targets;
         KeepList.ItemsSource = _plan.Kept;
         WarningText.Text = UninstallPolicy.Warning(_plan);
-        OnConfirmChanged(null, null!);
+        OnConfirmChanged(null, null);
     }
 
     private void OnOptionsChanged(object sender, RoutedEventArgs e) => Rebuild();
 
-    private void OnConfirmChanged(object sender, RoutedEventArgs e)
+    private void OnConfirmChanged(object? sender, RoutedEventArgs? e)
     {
         // Round-113: an already-clean data root left only the EXE (plus maybe
         // registry/shortcuts). Blocking on Targets.Count>0 made self-removal

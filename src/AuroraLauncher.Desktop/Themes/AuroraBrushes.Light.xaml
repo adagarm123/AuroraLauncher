@@ -14,7 +14,9 @@
 
   <!-- Text -->
   <SolidColorBrush x:Key="TextBrush" Color="#232741"/>
-  <SolidColorBrush x:Key="TextMutedBrush" Color="#6F7488"/>
+  <!-- Round-115: body text needs stronger contrast than the muted hint colour. -->
+  <SolidColorBrush x:Key="TextBodyBrush" Color="#3A4059"/>
+  <SolidColorBrush x:Key="TextMutedBrush" Color="#5B6076"/>
 
   <!-- Accent (aurora violet) -->
   <SolidColorBrush x:Key="AccentBrush" Color="#5B4DF6"/>

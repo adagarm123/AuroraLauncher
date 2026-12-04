@@ -5668,11 +5668,14 @@ internal static class Program
             var root = FindSourceRoot()!;
             string Read(string f) => File.ReadAllText(Path.Combine(root, f));
             var wizard = Read("src/AuroraLauncher.Desktop/MainWindow.xaml");
-            Assert(wizard.Contains("IsChecked=\"{Binding FirstRunUseExeDir}\"") ||
-                   wizard.Contains("IsChecked=\"{Binding FirstRunPortable}\""), "引导里有便携模式选项");
+            // Round-115: single-directory replaced the portable choice; the
+            // step now shows the one real data root instead of a radio pair.
+            Assert(wizard.Contains("FirstRunStorageSummary") && wizard.Contains("单目录模式"),
+                "引导展示单目录模式与实际路径");
             Assert(wizard.Contains("FirstRunPortableNote"), "结果要在下一步可见");
-            Assert(Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round99.cs")
-                   .Contains("EnablePortableModeCore(\"首次启动引导\")"), "勾选后要真的创建标记");
+            var wizardVm = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round99.cs");
+            Assert(wizardVm.Contains("单目录模式已启用") && !wizardVm.Contains("ShouldCreateMarker"),
+                "单目录模式不再创建 portable.txt 标记");
             var settings = Read("src/AuroraLauncher.Desktop/Views/SettingsView.xaml");
             Assert(settings.Contains("CacheFolders") && settings.Contains("OpenCacheFolderCommand"), "缓存目录可展示可打开");
             Assert(settings.Contains("UninstallCommand"), "设置页有卸载入口");
@@ -5910,18 +5913,18 @@ internal static class Program
             var wiz = Read("src/AuroraLauncher.Desktop/MainWindow.xaml");
             var vm = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.cs").Replace("\r\n", "\n");
             var r101 = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round101.cs");
-            Assert(wiz.Contains("步骤 2 / 4 · 启动器的文件放在哪里？") &&
-                   wiz.Contains("这一步在游戏文件下载之前"), "存放选择要在下载前单独成步");
-            Assert(wiz.Contains("FirstRunUseAppData") && wiz.Contains("FirstRunUseExeDir") &&
-                   wiz.Contains("FirstRunStorageSummary"), "两个互斥选项 + 实际路径解释");
+            Assert(wiz.Contains("步骤 2 / 4 · 启动器的文件放在哪里？"), "存放位置在下载前单独成步");
+            // Round-115: the choice became a forced single-directory notice.
+            Assert(wiz.Contains("FirstRunStorageSummary") && wiz.Contains("单目录模式") &&
+                   !wiz.Contains("FirstRunUseAppData"), "单目录信息页取代旧的二选一");
             Assert(wiz.Contains("FirstRunJavaNextCommand") && wiz.Contains("FirstRunNextCommand"),
                 "Java 步不再顺手应用，存储步才应用");
             Assert(vm.Contains("public RelayCommand FirstRunJavaNextCommand"), "Java 步必须有独立的下一步命令");
             Assert(r101.Contains("FirstRunStep3Visible => FirstRunStep == 3") &&
                    r101.Contains("GoToFirstRunStorageStep()"), "安装与完成步骤要顺延");
             Assert(Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round99.cs")
-                       .Contains("FirstRunStoragePolicy.ShouldCreateMarker(choice, IsPortableMode)"),
-                "选择必须走策略判定，不能只看旧勾选");
+                       .Contains("单目录模式已启用"),
+                "存储步只确认唯一数据根，不再走旧的选择判定");
         });
 
         // ---------------- 第 102 轮：卸载残留修复 ----------------
@@ -6698,6 +6701,48 @@ internal static class Program
             // Uninstall must cover the new diagnostics folder.
             Assert(UninstallPolicy.IsOwnedDirectory("diagnostics", false, false),
                 "diagnostics 目录必须在卸载白名单内，否则卸载后残留");
+        });
+
+        Check("第 115 轮：首次引导同步单目录 + 深浅主题文字对比度 + 运行数据不入库", () =>
+        {
+            string Read(string p) => File.ReadAllText(Path.Combine(FindSourceRoot()!, p));
+            var xaml = Read("src/AuroraLauncher.Desktop/MainWindow.xaml").Replace("\r\n", "\n");
+            Assert(!xaml.Contains("系统默认位置（推荐）") &&
+                   !xaml.Contains("全部放在启动器 EXE 所在目录（便携模式）"),
+                "首次引导不得再出现已废弃的存储二选一");
+            Assert(xaml.Contains("步骤 2 / 4 · 启动器的文件放在哪里？") &&
+                   xaml.Contains("单目录模式") && xaml.Contains("FirstRunStorageSummary"),
+                "首次引导步骤 2 必须展示单目录模式与真实路径");
+            Assert(!xaml.Contains("Opacity=\"0.97\""),
+                "引导遮罩必须完全不透明，避免底层界面透出导致文字发灰");
+
+            var vm101 = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round101.cs").Replace("\r\n", "\n");
+            Assert(vm101.Contains("SingleDirectoryPolicy.Describe(LauncherConfig.Instance.RootDirectory)"),
+                "引导摘要必须来自单目录策略");
+            var vm99 = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round99.cs").Replace("\r\n", "\n");
+            Assert(!vm99.Contains("ShouldCreateMarker") && vm99.Contains("单目录模式已启用"),
+                "引导下一步不得再创建 portable.txt");
+
+            var light = Read("src/AuroraLauncher.Desktop/Themes/AuroraBrushes.Light.xaml").Replace("\r\n", "\n");
+            var dark = Read("src/AuroraLauncher.Desktop/Themes/AuroraBrushes.Dark.xaml").Replace("\r\n", "\n");
+            Assert(light.Contains("x:Key=\"TextBodyBrush\"") && dark.Contains("x:Key=\"TextBodyBrush\""),
+                "浅色/深色都必须提供高对比正文笔刷");
+            Assert(light.Contains("TextMutedBrush\" Color=\"#5B6076\"") &&
+                   dark.Contains("TextMutedBrush\" Color=\"#A6ABC4\""),
+                "次色文字在两个主题下都要提高对比度");
+
+            // A source-tree EXE must never turn its one-directory runtime data
+            // into untracked GitHub files. Anchored patterns only ignore the
+            // repository root; nested source folders stay fully visible.
+            var ignores = Read(".gitignore").Replace("\r\n", "\n");
+            foreach (var pattern in new[]
+            {
+                "/config.json", "/download-journal.log", "/versions/", "/libraries/",
+                "/assets/", "/instances/", "/logs/", "/cache/", "/java/",
+                "/update/", "/backups/", "/diagnostics/", "/portable.txt"
+            })
+                Assert(ignores.Contains("\n" + pattern + "\n") || ignores.EndsWith("\n" + pattern),
+                    $".gitignore must ignore root-level runtime path {pattern}");
         });
 
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);
