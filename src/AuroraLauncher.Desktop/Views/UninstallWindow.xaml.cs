@@ -19,6 +19,8 @@ public partial class UninstallWindow : Window
     /// <summary>Round-102: registry cleanup is opt-out, but strictly allowlisted.</summary>
     public bool ResultRemoveRegistry => RemoveRegistryBox.IsChecked == true;
 
+    private readonly IReadOnlyList<UninstallShortcut> _shortcuts;
+
     public UninstallWindow(string root, string? exe, bool portable, IReadOnlyList<string> entries)
     {
         InitializeComponent();
@@ -26,12 +28,15 @@ public partial class UninstallWindow : Window
         _exe = exe;
         _portable = portable;
         _entries = entries;
-        _plan = UninstallPolicy.BuildPlan(
-            new UninstallRequest(root, exe, portable, false, false, entries));
+        _shortcuts = UninstallShortcutService.Scan(exe ?? "");
+        ShortcutHintText.Text = _shortcuts.Count == 0
+            ? "当前未检测到指向本启动器的快捷方式。"
+            : "检测到 " + _shortcuts.Count + " 个：" + string.Join("、", _shortcuts.Select(s => s.DisplayName));
         var regEntries = UninstallRegistryService.Scan(exe ?? "");
-        RegistryHintText.Text = regEntries.Count == 0
+        RegistryHintText.Text = (regEntries.Count == 0
             ? "当前未检测到属于启动器的注册表项。"
-            : "检测到 " + regEntries.Count + " 项：" + string.Join("、", regEntries.Select(r => r.Display));
+            : "检测到 " + regEntries.Count + " 项：" + string.Join("、", regEntries.Select(r => r.Display))) +
+            "（含 HKLM，删除时可能请求管理员权限）";
         Rebuild();
     }
 
@@ -41,16 +46,26 @@ public partial class UninstallWindow : Window
             _root, _exe, _portable,
             DeleteSavesBox.IsChecked == true,
             DeleteJavaBox.IsChecked == true,
-            _entries));
+            _entries,
+            DeleteShortcutsBox.IsChecked == true,
+            _shortcuts));
         TargetList.ItemsSource = _plan.Targets;
         KeepList.ItemsSource = _plan.Kept;
         WarningText.Text = UninstallPolicy.Warning(_plan);
+        OnConfirmChanged(null, null!);
     }
 
     private void OnOptionsChanged(object sender, RoutedEventArgs e) => Rebuild();
 
     private void OnConfirmChanged(object sender, RoutedEventArgs e)
-        => OkButton.IsEnabled = ConfirmBox.IsChecked == true && _plan.Targets.Count > 0;
+    {
+        // Round-113: an already-clean data root left only the EXE (plus maybe
+        // registry/shortcuts). Blocking on Targets.Count>0 made self-removal
+        // impossible in exactly that case.
+        var hasWork = _plan.Targets.Count > 0 || !string.IsNullOrWhiteSpace(_exe) ||
+                      (_shortcuts.Count > 0 && DeleteShortcutsBox.IsChecked == true);
+        OkButton.IsEnabled = ConfirmBox.IsChecked == true && hasWork;
+    }
 
     private void OnCancel(object sender, RoutedEventArgs e)
     {
@@ -60,7 +75,7 @@ public partial class UninstallWindow : Window
 
     private void OnConfirm(object sender, RoutedEventArgs e)
     {
-        if (ConfirmBox.IsChecked != true || _plan.Targets.Count == 0) return;
+        if (!OkButton.IsEnabled) return;
         DialogResult = true;
         Close();
     }

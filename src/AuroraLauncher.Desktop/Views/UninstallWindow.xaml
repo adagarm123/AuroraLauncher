@@ -22,7 +22,11 @@
                       Margin="0,4,0,4" Checked="OnOptionsChanged" Unchecked="OnOptionsChanged"/>
             <CheckBox x:Name="RemoveRegistryBox" Content="同时清理启动器的注册表残留（只删明确属于 AuroraLauncher 的项）"
                       IsChecked="True" Margin="0,0,0,4"/>
-            <TextBlock x:Name="RegistryHintText" FontSize="11.5" TextWrapping="Wrap" Margin="18,0,0,14"
+            <TextBlock x:Name="RegistryHintText" FontSize="11.5" TextWrapping="Wrap" Margin="18,0,0,8"
+                       Foreground="{DynamicResource TextMutedBrush}"/>
+            <CheckBox x:Name="DeleteShortcutsBox" Content="同时删除桌面 / 开始菜单中指向本启动器的快捷方式"
+                      IsChecked="True" Margin="0,0,0,4" Checked="OnOptionsChanged" Unchecked="OnOptionsChanged"/>
+            <TextBlock x:Name="ShortcutHintText" FontSize="11.5" TextWrapping="Wrap" Margin="18,0,0,14"
                        Foreground="{DynamicResource TextMutedBrush}"/>
 
             <TextBlock Text="将删除以下项目（完整路径，逐条列出）：" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,6"/>

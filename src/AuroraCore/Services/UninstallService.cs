@@ -8,7 +8,8 @@ namespace AuroraCore.Services;
 public sealed record UninstallResult(
     int Removed, int Failed, IReadOnlyList<string> Failures, bool ExeDeferred,
     int RegistryRemoved = 0, int RegistryFailed = 0,
-    bool CleanupHelperStarted = false, string HelperError = "");
+    bool CleanupHelperStarted = false, string HelperError = "",
+    int ShortcutsRemoved = 0, IReadOnlyList<string>? ShortcutFailures = null);
 
 /// <summary>Executes a vetted <see cref="UninstallPlan"/>. Files go to the
 /// Recycle Bin (recoverable). Since round-102 the running EXE is removed by a
@@ -94,13 +95,25 @@ public static class UninstallService
             failures.AddRange(reg.Failures);
         }
 
+        // Round-113: delete only shortcuts that still resolve to this EXE.
+        var shortcutsRemoved = 0;
+        IReadOnlyList<string> shortcutFailures = Array.Empty<string>();
+        if (plan.DeleteShortcuts && plan.Shortcuts?.Count > 0)
+        {
+            var sc = UninstallShortcutService.Remove(plan.Shortcuts, plan.ExePath ?? "");
+            shortcutsRemoved = sc.Removed;
+            shortcutFailures = sc.Failures;
+            failures.AddRange(sc.Failures);
+        }
+
         // Fallback only: the normal path is PrepareAndStartHelper below. This
         // keeps older callers safe if they forget to start the helper.
         var deferred = false;
         if (tryDeferExe) deferred = DeferExeUntilReboot(plan.ExePath);
 
         return new UninstallResult(removed, failed, failures, deferred,
-            registryRemoved, registryFailed);
+            registryRemoved, registryFailed, ShortcutsRemoved: shortcutsRemoved,
+            ShortcutFailures: shortcutFailures);
     }
 
     /// <summary>Copies the launcher to a temporary helper and hands it a

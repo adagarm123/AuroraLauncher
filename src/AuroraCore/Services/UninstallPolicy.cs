@@ -5,13 +5,17 @@ public sealed record UninstallTarget(string Path, bool IsDirectory, string Reaso
 public sealed record UninstallRequest(
     string Root, string? ExePath, bool IsPortable,
     bool DeleteSaves, bool DeleteJava,
-    IReadOnlyList<string> ExistingEntries);
+    IReadOnlyList<string> ExistingEntries,
+    bool DeleteShortcuts = true,
+    IReadOnlyList<UninstallShortcut>? Shortcuts = null);
 
 public sealed record UninstallPlan(
     string Root, string? ExePath,
     IReadOnlyList<UninstallTarget> Targets,
     IReadOnlyList<string> Kept,
-    bool DeleteSaves, bool DeleteJava)
+    bool DeleteSaves, bool DeleteJava,
+    bool DeleteShortcuts = true,
+    IReadOnlyList<UninstallShortcut>? Shortcuts = null)
 {
     public long TotalBytesApprox => 0; // computed by the service, never guessed here
 }
@@ -65,7 +69,8 @@ public static class UninstallPolicy
     {
         if (!CacheFolderPolicy.IsSafeRoot(r.Root))
             return new UninstallPlan(r.Root, r.ExePath, Array.Empty<UninstallTarget>(),
-                r.ExistingEntries.ToList(), r.DeleteSaves, r.DeleteJava);
+                r.ExistingEntries.ToList(), r.DeleteSaves, r.DeleteJava,
+                r.DeleteShortcuts, r.Shortcuts);
 
         var targets = new List<UninstallTarget>();
         var kept = new List<string>();
@@ -96,7 +101,8 @@ public static class UninstallPolicy
                 kept.Add(entry);
         }
 
-        return new UninstallPlan(rootFull, exeFull, targets, kept, r.DeleteSaves, r.DeleteJava);
+        return new UninstallPlan(rootFull, exeFull, targets, kept, r.DeleteSaves, r.DeleteJava,
+            r.DeleteShortcuts, r.Shortcuts);
     }
 
     /// <summary>Files that live beside the EXE only in portable mode.</summary>

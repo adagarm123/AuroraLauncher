@@ -5946,9 +5946,11 @@ internal static class Program
                        "Some Random Tool", "", exe) &&
                    !UninstallRegistryPolicy.IsVerifiedKey(UninstallRegistryPolicy.AppPathsKey,
                        "Aurora Launcher", @"C:\Other\tool.exe", exe), "卸载登记项必须名字和路径都像我们");
-            Assert(UninstallRegistryPolicy.Candidates.Count == 5 &&
+            // Round-113: expanded from 5 (HKCU-only) to 10 (HKCU + HKLM).
+            Assert(UninstallRegistryPolicy.Candidates.Count == 10 &&
+                   UninstallRegistryPolicy.Candidates.Any(t => t.Hive == RegistryHiveChoice.LocalMachine) &&
                    UninstallRegistryPolicy.Describe(UninstallRegistryPolicy.Candidates[0]).Contains("注册表"),
-                "候选清单固定 5 项且有中文说明");
+                "候选清单含 HKCU/HKLM 双 hive 且有中文说明");
         });
 
         Check("卸载清理进程：命令行往返、路径白名单与 JSON 清单（第 102 轮）", () =>
@@ -6011,11 +6013,13 @@ internal static class Program
             Assert(x.Contains("RemoveRegistryBox") && x.Contains("IsChecked=\"True\""),
                 "注册表清理默认勾选，但只删白名单项");
             Assert(cs.Contains("UninstallRegistryService.Scan(exe ?? \"\")"), "弹窗要显示真实检测到的项");
-            Assert(cs.Contains("_plan.Targets.Count > 0"), "没有可删文件时仍不许确认");
+            // Round-113: only the EXE left is still a valid uninstall; HKLM now in scope.
+            Assert(cs.Contains("_plan.Targets.Count > 0 || !string.IsNullOrWhiteSpace(_exe)"),
+                "只剩 EXE 时也允许确认卸载");
             Assert(vm.Contains("Execute(plan, dlg.ResultRemoveRegistry"), "用户勾选要真的传到执行层");
-            Assert(reg.Contains("UninstallRegistryPolicy.IsAllowedKey(t.Key)"), "删除前再过一次白名单");
-            Assert(reg.Contains("Registry.CurrentUser") && !reg.Contains("Registry.LocalMachine"),
-                "只动当前用户，绝不写 HKLM");
+            Assert(reg.Contains("IsAllowedKey(t.Key, t.Hive)"), "删除前再过一次白名单（含 hive）");
+            Assert(reg.Contains("Registry.LocalMachine") && reg.Contains("OpenHive"),
+                "HKLM 通过 OpenHive 统一访问，删除时可能请求管理员权限");
         });
 
         // ---------------- 第 103 轮：启动可见反馈 + 恢复下载换线路 ----------------
@@ -6602,6 +6606,56 @@ internal static class Program
                     "最终文件必须完整（1000 字节）");
             }
             finally { try { Directory.Delete(dir, true); } catch { } }
+        });
+
+        Check("第 113 轮：卸载覆盖多文件夹本体、HKLM 注册表与快捷方式", () =>
+        {
+            string Read(string p) => File.ReadAllText(Path.Combine(FindSourceRoot()!, p));
+            // Registry: dual hive + dynamic Uninstall subkeys + read-back verification.
+            Assert(UninstallRegistryPolicy.IsAllowedKey(UninstallRegistryPolicy.AppKey) &&
+                   UninstallRegistryPolicy.IsAllowedKey(UninstallRegistryPolicy.AppKey, RegistryHiveChoice.LocalMachine),
+                "HKCU 与 HKLM 的专属键都必须在白名单内");
+            Assert(!UninstallRegistryPolicy.IsAllowedKey(@"Software\JavaSoft\Java Runtime Environment",
+                       RegistryHiveChoice.LocalMachine), "Java 键即使在 HKLM 也绝不能删");
+            Assert(UninstallRegistryPolicy.IsDiscoveredUninstallKey(
+                       "{A1B2-C3D4-E5F6}", "Aurora Launcher 1.12",
+                       @"C:\Games\Aurora\AuroraLauncher.exe", @"C:\Games\Aurora", @"C:\Games\Aurora\AuroraLauncher.exe"),
+                "GUID 命名但指向本 EXE 的卸载登记项必须被发现");
+            Assert(!UninstallRegistryPolicy.IsDiscoveredUninstallKey(
+                       "{OTHER-APP}", "Other Game", @"C:\Other\game.exe", "", @"C:\Games\Aurora\AuroraLauncher.exe"),
+                "指向别的应用的卸载项绝不能被发现");
+            Assert(UninstallRegistryPolicy.IsAllowedDiscoveredKey(
+                       @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{A1B2}") &&
+                   !UninstallRegistryPolicy.IsAllowedDiscoveredKey(@"Software\Microsoft\Windows\CurrentVersion\Run"),
+                "动态键只允许在 Uninstall 根下");
+            var regSvc = Read("src/AuroraCore/Services/UninstallRegistryService.cs").Replace("\r\n", "\n");
+            Assert(regSvc.Contains("读取失败") && regSvc.Contains("删除后仍存在") &&
+                   regSvc.Contains("OpenHive") && regSvc.Contains("WowUninstallRoot"),
+                "注册表必须双 hive + 双视图扫描，并在删除后回读验证");
+
+            // Shortcuts: only .lnk resolving to THIS exe, default opted in.
+            var scPolicy = Read("src/AuroraCore/Services/UninstallShortcutService.cs").Replace("\r\n", "\n");
+            Assert(scPolicy.Contains("GetPath") && scPolicy.Contains("*.lnk") &&
+                   scPolicy.Contains("CommonDesktopDirectory") && scPolicy.Contains("CommonStartMenu") &&
+                   scPolicy.Contains("目标已变化，跳过"),
+                "快捷方式必须扫描公共桌面/开始菜单、解析真实目标、删除前复查");
+            var policy = Read("src/AuroraCore/Services/UninstallPolicy.cs").Replace("\r\n", "\n");
+            Assert(policy.Contains("bool DeleteShortcuts = true"), "快捷方式清理默认勾选");
+
+            // "Only EXE left" case must still be uninstallable.
+            var dlg = Read("src/AuroraLauncher.Desktop/Views/UninstallWindow.xaml.cs").Replace("\r\n", "\n");
+            Assert(dlg.Contains("_plan.Targets.Count > 0 || !string.IsNullOrWhiteSpace(_exe)") &&
+                   dlg.Contains("if (!OkButton.IsEnabled) return;"),
+                "只剩 EXE 时也必须能确认卸载（不能卡在 Targets.Count>0）");
+
+            // Helper result must surface shortcut cleanup.
+            var svc = Read("src/AuroraCore/Services/UninstallService.cs").Replace("\r\n", "\n");
+            Assert(svc.Contains("ShortcutsRemoved: shortcutsRemoved") &&
+                   svc.Contains("UninstallShortcutService.Remove"),
+                "卸载结果必须包含快捷方式清理统计");
+            var vm = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.Round99.cs").Replace("\r\n", "\n");
+            Assert(vm.Contains("快捷方式：清理") && vm.Contains("管理员权限"),
+                "结果文案必须如实报告快捷方式与 HKLM 提权情况");
         });
 
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);

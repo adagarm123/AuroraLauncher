@@ -1,10 +1,15 @@
 namespace AuroraCore.Services;
 
-/// <summary>Round-102: one registry entry the uninstaller may remove.</summary>
-public sealed record UninstallRegistryTarget(string Key, string ValueName, string Reason)
+/// <summary>Round-102 / 113: one registry entry the uninstaller may remove.
+/// Hive is explicit so HKCU and HKLM targets can coexist in one plan.</summary>
+public enum RegistryHiveChoice { CurrentUser, LocalMachine }
+
+public sealed record UninstallRegistryTarget(string Key, string ValueName, string Reason,
+    RegistryHiveChoice Hive = RegistryHiveChoice.CurrentUser)
 {
     public bool IsValue => ValueName.Length > 0;
-    public string Display => IsValue ? Key + " → " + ValueName : Key;
+    public string Display => (Hive == RegistryHiveChoice.LocalMachine ? "HKLM\\" : "HKCU\\") +
+                             (IsValue ? Key + " → " + ValueName : Key);
 }
 
 /// <summary>
@@ -24,17 +29,51 @@ public static class UninstallRegistryPolicy
     public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public const string RunValueName = "AuroraLauncher";
 
+    public const string UninstallRoot = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    public const string WowUninstallRoot = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
     public static IReadOnlyList<UninstallRegistryTarget> Candidates => new[]
     {
         new UninstallRegistryTarget(AppKey, "", "AuroraLauncher 专属设置项"),
         new UninstallRegistryTarget(ClassesKey, "", "AuroraLauncher 文件关联"),
-        new UninstallRegistryTarget(UninstallKey, "", "AuroraLauncher 卸载登记项"),
-        new UninstallRegistryTarget(AppPathsKey, "", "AuroraLauncher 应用路径登记"),
-        new UninstallRegistryTarget(RunKey, RunValueName, "AuroraLauncher 开机启动项")
+        new UninstallRegistryTarget(UninstallKey, "", "AuroraLauncher 卸载登记项 (HKCU)"),
+        new UninstallRegistryTarget(AppPathsKey, "", "AuroraLauncher 应用路径登记 (HKCU)"),
+        new UninstallRegistryTarget(RunKey, RunValueName, "AuroraLauncher 开机启动项"),
+        // Round-113: HKLM variants for installs that were registered by an
+        // elevated installer. Deletion triggers UAC; scan stays read-only.
+        new UninstallRegistryTarget(AppKey, "", "AuroraLauncher 专属设置项 (HKLM)", RegistryHiveChoice.LocalMachine),
+        new UninstallRegistryTarget(ClassesKey, "", "AuroraLauncher 文件关联 (HKLM)", RegistryHiveChoice.LocalMachine),
+        new UninstallRegistryTarget(UninstallKey, "", "AuroraLauncher 卸载登记项 (HKLM)", RegistryHiveChoice.LocalMachine),
+        new UninstallRegistryTarget(AppPathsKey, "", "AuroraLauncher 应用路径登记 (HKLM)", RegistryHiveChoice.LocalMachine),
+        new UninstallRegistryTarget(RunKey, RunValueName, "AuroraLauncher 开机启动项 (HKLM)", RegistryHiveChoice.LocalMachine)
     };
 
-    public static bool IsAllowedKey(string key)
-        => Candidates.Any(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
+    /// <summary>The Uninstall root is enumerated dynamically: real installers
+    /// name their subkey with a GUID or a version suffix, so a fixed name
+    /// misses them. A subkey qualifies ONLY when its name/DisplayName looks
+    /// like Aurora AND its command points at this EXE — never a wildcard.</summary>
+    public static bool IsDiscoveredUninstallKey(string subKeyName, string? displayName,
+        string? uninstallCommand, string? installLocation, string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(subKeyName)) return false;
+        var nameHit = subKeyName.IndexOf("Aurora", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                      (displayName ?? "").IndexOf("Aurora", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (!nameHit) return false;
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        var pathHit = (uninstallCommand ?? "").IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                      (installLocation ?? "").IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                      (uninstallCommand ?? "").IndexOf(Path.GetFileName(exePath), StringComparison.OrdinalIgnoreCase) >= 0;
+        return pathHit;
+    }
+
+    public static bool IsAllowedKey(string key, RegistryHiveChoice hive = RegistryHiveChoice.CurrentUser)
+        => Candidates.Any(t => t.Hive == hive && string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A dynamically discovered Uninstall subkey is allowed only if
+    /// it lives under one of the two known Uninstall roots.</summary>
+    public static bool IsAllowedDiscoveredKey(string key)
+        => key.StartsWith(UninstallRoot + "\\", StringComparison.OrdinalIgnoreCase) ||
+           key.StartsWith(WowUninstallRoot + "\\", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The Run value is shared with every other program: delete only
     /// the one value whose command clearly points at THIS launcher.</summary>

@@ -11,7 +11,10 @@ public static class UninstallRegistryService
 {
     public sealed record Removal(int Removed, int Failed, IReadOnlyList<string> Failures);
 
-    /// <summary>Finds launcher-owned entries that actually exist. Never writes.</summary>
+    /// <summary>Finds launcher-owned entries that actually exist. Never writes.
+    /// Round-113: scans both HKCU and HKLM plus DYNAMICALLY named Uninstall
+    /// subkeys (GUID/version suffix) — a fixed key name misses real installers.
+    /// HKLM scanning is read-only and needs no elevation; only Remove triggers UAC.</summary>
     public static IReadOnlyList<UninstallRegistryTarget> Scan(string exePath)
     {
         var found = new List<UninstallRegistryTarget>();
@@ -19,16 +22,17 @@ public static class UninstallRegistryService
         {
             try
             {
+                using var hive = OpenHive(candidate.Hive);
                 if (candidate.IsValue)
                 {
-                    using var key = Registry.CurrentUser.OpenSubKey(candidate.Key);
+                    using var key = hive?.OpenSubKey(candidate.Key);
                     if (key?.GetValue(candidate.ValueName) is string data &&
                         UninstallRegistryPolicy.IsAllowedValue(candidate.Key, candidate.ValueName, data, exePath))
                         found.Add(candidate);
                     continue;
                 }
 
-                using var existing = Registry.CurrentUser.OpenSubKey(candidate.Key);
+                using var existing = hive?.OpenSubKey(candidate.Key);
                 if (existing == null) continue;
                 if (UninstallRegistryPolicy.NeedsVerification(candidate.Key))
                 {
@@ -44,8 +48,47 @@ public static class UninstallRegistryService
                 Logger.Instance.Warn("Uninstall", $"注册表读取失败 {candidate.Display}: {ex.Message}");
             }
         }
-        return found;
+
+        // Dynamic Uninstall subkeys under both hives and both 32/64 views.
+        foreach (var hiveChoice in new[] { RegistryHiveChoice.CurrentUser, RegistryHiveChoice.LocalMachine })
+        {
+            try
+            {
+                using var hive = OpenHive(hiveChoice);
+                foreach (var root in new[] { UninstallRegistryPolicy.UninstallRoot,
+                                             UninstallRegistryPolicy.WowUninstallRoot })
+                using (var parent = hive?.OpenSubKey(root))
+                {
+                    if (parent == null) continue;
+                    foreach (var subName in parent.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using var sub = parent.OpenSubKey(subName);
+                            if (sub == null) continue;
+                            var display = sub.GetValue("DisplayName") as string;
+                            var command = sub.GetValue("UninstallString") as string;
+                            var location = sub.GetValue("InstallLocation") as string;
+                            if (!UninstallRegistryPolicy.IsDiscoveredUninstallKey(
+                                    subName, display, command, location, exePath)) continue;
+                            var key = root + "\\" + subName;
+                            found.Add(new UninstallRegistryTarget(key, "",
+                                "AuroraLauncher 卸载登记项（动态发现：" + (display ?? subName) + "）", hiveChoice));
+                        }
+                        catch { /* one bad subkey must not abort the scan */ }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Instance.Warn("Uninstall", $"枚举卸载登记项失败 ({hiveChoice}): {ex.Message}");
+            }
+        }
+        return found.DistinctBy(t => (t.Hive, t.Key, t.ValueName)).ToList();
     }
+
+    private static RegistryKey? OpenHive(RegistryHiveChoice hive) => hive == RegistryHiveChoice.LocalMachine
+        ? Registry.LocalMachine : Registry.CurrentUser;
 
     public static Removal Remove(IReadOnlyList<UninstallRegistryTarget> targets)
     {
@@ -54,9 +97,10 @@ public static class UninstallRegistryService
         var failures = new List<string>();
         foreach (var t in targets)
         {
-            // Re-check the allowlist at deletion time. A caller must never be
-            // able to smuggle an arbitrary key through this entry point.
-            if (!UninstallRegistryPolicy.IsAllowedKey(t.Key))
+            // Re-check the allowlist at deletion time. Dynamic keys are only
+            // allowed under the two known Uninstall roots.
+            if (!UninstallRegistryPolicy.IsAllowedKey(t.Key, t.Hive) &&
+                !UninstallRegistryPolicy.IsAllowedDiscoveredKey(t.Key))
             {
                 failed++;
                 failures.Add(t.Display + "：不在白名单");
@@ -64,21 +108,33 @@ public static class UninstallRegistryService
             }
             try
             {
+                using var hive = OpenHive(t.Hive);
+                if (hive == null) continue;
                 if (t.IsValue)
                 {
-                    using var key = Registry.CurrentUser.OpenSubKey(t.Key, writable: true);
+                    using var key = hive.OpenSubKey(t.Key, writable: true);
                     if (key == null) continue;
                     key.DeleteValue(t.ValueName, throwOnMissingValue: false);
                 }
                 else
                 {
-                    // Only delete when the key really exists; fail-closed on
-                    // any error so the caller can report it honestly.
-                    if (Registry.CurrentUser.OpenSubKey(t.Key) == null) continue;
-                    Registry.CurrentUser.DeleteSubKeyTree(t.Key, throwOnMissingSubKey: false);
+                    if (hive.OpenSubKey(t.Key) == null) continue;
+                    hive.DeleteSubKeyTree(t.Key, throwOnMissingSubKey: false);
+                }
+                // Round-113: read back — "removed" must mean actually gone.
+                using (var probe = hive.OpenSubKey(t.Key))
+                {
+                    if (probe != null && (t.IsValue
+                        ? probe.GetValueNames().Contains(t.ValueName, StringComparer.OrdinalIgnoreCase)
+                        : true))
+                    {
+                        failed++;
+                        failures.Add(t.Display + "：删除后仍存在（权限不足或被占用）");
+                        continue;
+                    }
                 }
                 removed++;
-                Logger.Instance.Info("Uninstall", "已清理 " + UninstallRegistryPolicy.Describe(t));
+                Logger.Instance.Info("Uninstall", "已清理 " + t.Display + "（" + t.Reason + "）");
             }
             catch (Exception ex)
             {

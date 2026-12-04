@@ -151,8 +151,11 @@ public partial class MainViewModel
         var (helperStarted, helperError) = UninstallService.PrepareAndStartHelper(plan);
         var deferredFallback = helperStarted ? false : UninstallService.DeferExeUntilReboot(plan.ExePath);
         var msg = $"已移除 {result.Removed} 项，失败 {result.Failed} 项。" +
+                  (result.ShortcutsRemoved > 0 || (result.ShortcutFailures?.Count ?? 0) > 0
+                      ? $"\n快捷方式：清理 {result.ShortcutsRemoved} 个，失败 {result.ShortcutFailures?.Count ?? 0} 个。"
+                      : "") +
                   (result.RegistryRemoved > 0 || result.RegistryFailed > 0
-                      ? $"\n注册表：清理 {result.RegistryRemoved} 项，失败 {result.RegistryFailed} 项。"
+                      ? $"\n注册表：清理 {result.RegistryRemoved} 项，失败 {result.RegistryFailed} 项（含 HKLM 时可能需要管理员权限）。"
                       : "") +
                   (helperStarted
                       ? "\n启动器本体会在退出后立刻删除（无需重启）。"

@@ -6,6 +6,6 @@ namespace AuroraCore;
 /// it for downgrade rejection (only strictly higher rounds are updates).</summary>
 public static class BuildInfo
 {
-    public const int CurrentRound = 112;
-    public const string Version = "0.112.0";
+    public const int CurrentRound = 113;
+    public const string Version = "0.113.0";
 }

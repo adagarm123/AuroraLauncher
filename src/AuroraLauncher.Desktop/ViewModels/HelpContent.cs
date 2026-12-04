@@ -18,12 +18,20 @@ public static class HelpContent
     /// <summary>Round number of the newest entry in <see cref="Changelog"/> —
     /// bump together with the changelog entry; drives the one-time "已更新"
     /// startup toast (dismissed permanently once the user opens the page).</summary>
-    public const int LatestChangelogRound = 112;
+    public const int LatestChangelogRound = 113;
     /// <summary>更新日志（说人话版本：无技术名词、用户视角）——独立页面
     /// 「更新日志」使用；模板见 docs/release-notes-template.md。
     /// 每轮发布时在此置顶新增一条。</summary>
     public static IEnumerable<HelpTopicVM> Changelog() => new[]
     {
+        new HelpTopicVM
+        {
+            Category = "更新日志", Glyph = "\uE777", Title = "【第 113 轮更新】一键卸载覆盖注册表 HKLM 与快捷方式",
+            Summary = "卸载更彻底，只剩本体时也能卸载",
+            Body = "1) 卸载时现在同时扫描 HKCU 与 HKLM 的注册表项，包括带 GUID 或版本号的卸载登记项；删除后会回读确认真的删掉了。HKLM 项删除时会请求管理员权限。\n\n" +
+                   "2) 桌面与开始菜单中指向本启动器的快捷方式会一并列出，默认勾选删除；只删确实指向本程序的，不会误删别的快捷方式。\n\n" +
+                   "3) 即使数据目录已经清空、只剩启动器本体，也能正常完成卸载。"
+        },
         new HelpTopicVM
         {
             Category = "更新日志", Glyph = "\uE777", Title = "【第 112 轮更新】下载引擎稳定性全面加固",
