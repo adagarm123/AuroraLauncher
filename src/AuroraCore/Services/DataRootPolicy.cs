@@ -19,10 +19,11 @@ namespace AuroraCore.Services;
 /// </summary>
 public static class DataRootPolicy
 {
-    /// <summary>Production root: the portable folder when portable.txt exists,
-    /// otherwise %APPDATA%\AuroraLauncher.</summary>
+    /// <summary>Round-114: production root is ALWAYS the EXE folder. The
+    /// %APPDATA% fallback exists only for environments where the process path
+    /// cannot be determined (never a normal desktop launch).</summary>
     public static string DefaultRoot()
-        => PortableModePolicy.ResolveRoot(Environment.ProcessPath)
+        => SingleDirectoryPolicy.ResolveRoot(Environment.ProcessPath)
            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AuroraLauncher");
 
     /// <summary>Round-84: what the config should use, given what it stored.

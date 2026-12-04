@@ -29,7 +29,7 @@
 
                     <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,16,0,14"/>
 
-                    <TextBlock Text="便携模式（U 盘 / 移动硬盘）" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
+                    <TextBlock Text="存储位置（单目录）" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
                     <TextBlock Text="{Binding PortableModeText}" TextWrapping="Wrap" FontSize="12"
                                Foreground="{DynamicResource TextMutedBrush}" LineHeight="18"/>
                     <Button Content="创建 portable.txt（下次启动生效）" Command="{Binding EnablePortableModeCommand}"

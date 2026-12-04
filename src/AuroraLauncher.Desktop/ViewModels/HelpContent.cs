@@ -18,12 +18,20 @@ public static class HelpContent
     /// <summary>Round number of the newest entry in <see cref="Changelog"/> —
     /// bump together with the changelog entry; drives the one-time "已更新"
     /// startup toast (dismissed permanently once the user opens the page).</summary>
-    public const int LatestChangelogRound = 113;
+    public const int LatestChangelogRound = 114;
     /// <summary>更新日志（说人话版本：无技术名词、用户视角）——独立页面
     /// 「更新日志」使用；模板见 docs/release-notes-template.md。
     /// 每轮发布时在此置顶新增一条。</summary>
     public static IEnumerable<HelpTopicVM> Changelog() => new[]
     {
+        new HelpTopicVM
+        {
+            Category = "更新日志", Glyph = "\uE777", Title = "【第 114 轮更新】所有文件都放在启动器所在文件夹",
+            Summary = "单目录存储，复制整个文件夹即可迁移",
+            Body = "1) 启动器已改为单目录模式：配置、实例、缓存、日志、更新暂存和诊断包全部保存在启动器 EXE 所在文件夹，不再写入系统用户目录。\n\n" +
+                   "2) 如果检测到旧版本留在系统用户目录的数据，启动时会提示其位置，但不会自动搬移；需要时用文件管理器自行复制。\n\n" +
+                   "3) 诊断包也改到了程序目录的 diagnostics/ 下，卸载时会一并清理。"
+        },
         new HelpTopicVM
         {
             Category = "更新日志", Glyph = "\uE777", Title = "【第 113 轮更新】一键卸载覆盖注册表 HKLM 与快捷方式",

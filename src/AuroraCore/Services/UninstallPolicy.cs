@@ -33,7 +33,8 @@ public static class UninstallPolicy
 
     private static readonly string[] OwnedDirectories =
     {
-        "versions", "libraries", "assets", "cache", "logs", "update", "playtime", "backups"
+        "versions", "libraries", "assets", "cache", "logs", "update", "playtime", "backups",
+        "diagnostics" // Round-114: diagnostic bundles now live beside the EXE
     };
 
     public static bool IsOwnedDirectory(string name, bool deleteSaves, bool deleteJava)

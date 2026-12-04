@@ -41,3 +41,4 @@
 | [ADR-0033](ADR-0033-throughput-and-live-aggregate.md) | 下载速率采样与总进度实时跟随（512KB 限时采样、清单解析 URL、单任务镜像/多任务综合） | 已采纳（含防线测试） |
 | [ADR-0034](ADR-0034-download-engine-audit-fixes.md) | 下载引擎审查问题全修复 + 审查方法论升级（回路/时序/语义审读清单，20+ 断言） | 已采纳（含防线测试） |
 | [ADR-0035](ADR-0035-uninstall-hklm-and-shortcuts.md) | 卸载覆盖 HKLM 注册表与快捷方式（双 hive、GUID 动态发现、回读验证、只剩 EXE 可卸载） | 已采纳（含防线测试） |
+| [ADR-0036](ADR-0036-single-directory.md) | 单目录存储（数据根永远 = EXE 文件夹，旧数据只提示不迁移，诊断包归位） | 已采纳（含防线测试） |

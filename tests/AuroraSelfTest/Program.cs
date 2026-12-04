@@ -6658,6 +6658,48 @@ internal static class Program
                 "结果文案必须如实报告快捷方式与 HKLM 提权情况");
         });
 
+        Check("第 114 轮：单目录模式（所有文件在 EXE 文件夹，旧数据只提示不迁移）", () =>
+        {
+            string Read(string p) => File.ReadAllText(Path.Combine(FindSourceRoot()!, p));
+            var exeDir = Path.Combine(Path.GetTempPath(), "aurora-single-dir-test");
+            Directory.CreateDirectory(exeDir);
+            var exe = Path.Combine(exeDir, "AuroraLauncher.exe");
+            var root = SingleDirectoryPolicy.ResolveRoot(exe);
+            Assert(root == exeDir, "数据根必须永远是 EXE 所在文件夹");
+            Assert(SingleDirectoryPolicy.ResolveRoot(null) == null, "拿不到进程路径时不能猜根");
+
+            var cfg = Read("src/AuroraCore/LauncherConfig.cs").Replace("\r\n", "\n");
+            Assert(cfg.Contains("SingleDirectoryPolicy.ResolveRoot(exePath)"),
+                "Load 必须用单目录策略决定数据根，不能看 portable.txt");
+            var rootPolicy = Read("src/AuroraCore/Services/DataRootPolicy.cs").Replace("\r\n", "\n");
+            Assert(rootPolicy.Contains("SingleDirectoryPolicy.ResolveRoot"), "DefaultRoot 必须同步单目录");
+
+            // Old data: detect + one-time notice, never copy.
+            var single = Read("src/AuroraCore/Services/SingleDirectoryPolicy.cs").Replace("\r\n", "\n");
+            Assert(single.Contains("NEVER migrated automatically") &&
+                   single.Contains("MarkNoticeShown") && single.Contains("ShouldShowNotice"),
+                "旧数据只检测并一次性提示，绝不自动迁移");
+
+            // Diagnostics bundles no longer go to MyDocuments.
+            var vm = Read("src/AuroraLauncher.Desktop/ViewModels/MainViewModel.cs").Replace("\r\n", "\n");
+            Assert(vm.Contains("Path.Combine(LauncherConfig.Instance.RootDirectory, \"diagnostics\")") &&
+                   !vm.Contains("Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)"),
+                "诊断包必须写到程序目录，不能写 MyDocuments");
+            Assert(vm.Contains("MaybeNotifyLegacyData") && vm.Contains("未自动迁移"),
+                "启动必须提示旧数据位置且说明未迁移");
+
+            // Settings: root not editable, portable button hidden.
+            Assert(vm.Contains("IsRootDirectoryEditable => false") &&
+                   vm.Contains("SingleDirectoryPolicy.Describe"),
+                "设置页必须显示为只读单目录");
+            var xaml = Read("src/AuroraLauncher.Desktop/Views/SettingsView.xaml").Replace("\r\n", "\n");
+            Assert(xaml.Contains("存储位置（单目录）"), "设置页文案改为单目录");
+
+            // Uninstall must cover the new diagnostics folder.
+            Assert(UninstallPolicy.IsOwnedDirectory("diagnostics", false, false),
+                "diagnostics 目录必须在卸载白名单内，否则卸载后残留");
+        });
+
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);
     }
 }

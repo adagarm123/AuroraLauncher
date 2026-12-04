@@ -348,6 +348,26 @@ public partial class MainViewModel : ViewModelBase
         EnsureNetworkProbe();
         _ = AutoCheckUpdateAsync();
         MaybeShowFirstRun();
+        MaybeNotifyLegacyData();
+    }
+
+    /// <summary>Round-114: a pre-114 install left data in %APPDATA%. Report it
+    /// ONCE (a marker in the new root), never copy anything automatically.</summary>
+    private void MaybeNotifyLegacyData()
+    {
+        try
+        {
+            var root = LauncherConfig.Instance.RootDirectory;
+            if (!SingleDirectoryPolicy.ShouldShowNotice(root)) return;
+            SingleDirectoryPolicy.MarkNoticeShown(root);
+            var legacy = SingleDirectoryPolicy.LegacyRoot();
+            ShowToast($"启动器已改为单目录模式，所有数据都在 {root}。发现旧版本数据仍在 {legacy}，未自动迁移，如有需要请手动复制。");
+            AddLog("[Storage] 单目录模式启用；旧数据目录（未迁移）：" + legacy);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("Storage", $"旧数据提示失败: {ex.Message}");
+        }
     }
 
     private readonly UpdateService _update = new();
@@ -2545,8 +2565,9 @@ public partial class MainViewModel : ViewModelBase
     {
         try
         {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AuroraLauncher");
+            // Round-114: single-directory — diagnostics go beside the EXE too,
+            // never into the user's Documents folder.
+            var dir = Path.Combine(LauncherConfig.Instance.RootDirectory, "diagnostics");
             Directory.CreateDirectory(dir);
             var zip = Path.Combine(dir, $"aurora-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
             var instances = _svc.Instances.LoadAll();
@@ -2862,9 +2883,8 @@ public partial class MainViewModel : ViewModelBase
         : "托盘图标已关闭：关闭窗口将直接退出（有下载时仍会先询问）。需重启启动器生效。";
 
     public bool IsPortableMode => LauncherConfig.Instance.IsPortableMode;
-    public bool IsRootDirectoryEditable => !IsPortableMode;
-    public string PortableModeText => PortableModePolicy.Describe(
-        IsPortableMode, LauncherConfig.Instance.RootDirectory, Environment.ProcessPath);
+    public bool IsRootDirectoryEditable => false; // Round-114: single-directory is forced
+    public string PortableModeText => SingleDirectoryPolicy.Describe(LauncherConfig.Instance.RootDirectory);
 
     /// <summary>Creates portable.txt beside the EXE. Data is NOT migrated — the
     /// dialog says so explicitly and the change applies on the next start.</summary>

@@ -405,10 +405,11 @@ public sealed class LauncherConfig
 
     public static LauncherConfig Load()
     {
-        // Round-74: portable detection happens BEFORE reading anything, because
-        // it decides which config.json is the real one.
+        // Round-114: SINGLE-DIRECTORY. The data root is ALWAYS the EXE folder —
+        // no portable.txt marker, no %APPDATA% split. Decided before reading
+        // anything because it determines which config.json is the real one.
         var exePath = Environment.ProcessPath;
-        var portableRoot = PortableModePolicy.ResolveRoot(exePath);
+        var portableRoot = SingleDirectoryPolicy.ResolveRoot(exePath);
         var defaultRoot = portableRoot
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AuroraLauncher");
         var path = Path.Combine(defaultRoot, "config.json");
@@ -467,9 +468,9 @@ public sealed class LauncherConfig
             catch { /* malformed legacy config → keep the Auto default */ }
         }
 
-        // Round-74: in portable mode the folder wins over any stored path. This
-        // must be forced on EVERY load, not once, or a folder copied to another
-        // machine (or drive letter) would keep writing to the old absolute path.
+        // Round-114: ALWAYS single-directory. Even if a pre-114 config.json
+        // stored %APPDATA%, the EXE folder wins on every load — no marker file
+        // needed, and a folder copied to another drive keeps its own data.
         cfg.ConfigPath = path;
         if (portableRoot != null)
         {
