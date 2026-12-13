@@ -18,12 +18,19 @@ public static class HelpContent
     /// <summary>Round number of the newest entry in <see cref="Changelog"/> —
     /// bump together with the changelog entry; drives the one-time "已更新"
     /// startup toast (dismissed permanently once the user opens the page).</summary>
-    public const int LatestChangelogRound = 115;
+    public const int LatestChangelogRound = 116;
     /// <summary>更新日志（说人话版本：无技术名词、用户视角）——独立页面
     /// 「更新日志」使用；模板见 docs/release-notes-template.md。
     /// 每轮发布时在此置顶新增一条。</summary>
     public static IEnumerable<HelpTopicVM> Changelog() => new[]
     {
+        new HelpTopicVM
+        {
+            Category = "更新日志", Glyph = "\uE777", Title = "【第 116 轮更新】弹窗背景与文字更清楚",
+            Summary = "关闭、卸载、更新等弹窗统一主题背景",
+            Body = "1) 修复部分电脑上「关闭启动器」弹窗显示成灰色、说明文字发灰的问题。\n\n" +
+                   "2) 关闭、卸载、启动前检查、更新下载等弹窗现在统一使用与界面一致的不透明背景和高对比文字，深浅两种主题下都更容易阅读。"
+        },
         new HelpTopicVM
         {
             Category = "更新日志", Glyph = "\uE777", Title = "【第 115 轮更新】首次引导与文字清晰度同步更新",

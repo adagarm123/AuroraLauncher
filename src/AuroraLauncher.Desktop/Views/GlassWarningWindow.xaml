@@ -4,7 +4,8 @@
         Title="性能警告" Width="540" SizeToContent="Height"
         WindowStyle="ToolWindow" ResizeMode="NoResize" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource PanelBrush}">
+        Background="{DynamicResource BgDeepBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI, Microsoft YaHei UI">
     <!-- Round-80: the red gate. Deliberately loud: red border, red title, red
          confirm button, and the cancel button is the default (Enter = cancel). -->
     <Border Margin="10" Padding="18" CornerRadius="10"
@@ -24,7 +25,7 @@
 
             <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="12,8" Margin="0,14,0,0">
                 <TextBlock Text="提示：如果在开启后觉得卡顿，回到「设置 → 外观」选「关闭」即可立刻恢复；不会影响存档、模组或游戏文件。"
-                           TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                           TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}"/>
             </Border>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

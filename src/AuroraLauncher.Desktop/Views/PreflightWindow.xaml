@@ -4,7 +4,10 @@
         Title="启动前检查" Width="560" SizeToContent="Height" MaxHeight="620"
         WindowStyle="ToolWindow" ResizeMode="NoResize" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource PanelBrush}">
+        Background="{DynamicResource BgDeepBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI, Microsoft YaHei UI">
+    <!-- Round-116: opaque themed surface prevents the native grey client area. -->
+    <Border Background="{DynamicResource BgDeepBrush}" SnapsToDevicePixels="True">
     <Grid Margin="22,18,22,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -18,7 +21,7 @@
             <TextBlock x:Name="HeadlineText" FontSize="12.5" Margin="0,6,0,0"
                        Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"/>
             <TextBlock Text="这些问题通常会让游戏启动后立刻崩溃。可以先修好再启动，也可以忽略提示直接进入游戏。"
-                       FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                       FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
         </StackPanel>
 
         <Border Grid.Row="1" Height="1" Background="{DynamicResource BorderBrush}" Margin="0,12,0,10"/>
@@ -46,13 +49,13 @@
                                         </CheckBox.Style>
                                     </CheckBox>
                                     <TextBlock Text="{Binding Detail}" FontSize="11.5" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"/>
+                                               Foreground="{DynamicResource TextBodyBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <TextBlock x:Name="TruncatedText" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                <TextBlock x:Name="TruncatedText" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}"
                            TextWrapping="Wrap" Margin="2,2,0,0" Visibility="Collapsed"/>
             </StackPanel>
         </ScrollViewer>
@@ -66,4 +69,5 @@
                     Style="{StaticResource PrimaryButton}" Padding="16,7"/>
         </StackPanel>
     </Grid>
+    </Border>
 </Window>

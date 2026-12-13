@@ -6745,6 +6745,38 @@ internal static class Program
                     $".gitignore must ignore root-level runtime path {pattern}");
         });
 
+        Check("第 116 轮：弹窗使用不透明主题背景与高对比正文", () =>
+        {
+            string Read(string p) => File.ReadAllText(Path.Combine(FindSourceRoot()!, p)).Replace("\r\n", "\n");
+            var dialogs = new[]
+            {
+                "src/AuroraLauncher.Desktop/Views/ClosePromptWindow.xaml",
+                "src/AuroraLauncher.Desktop/Views/GlassWarningWindow.xaml",
+                "src/AuroraLauncher.Desktop/Views/PreflightWindow.xaml",
+                "src/AuroraLauncher.Desktop/Views/UninstallWindow.xaml",
+                "src/AuroraLauncher.Desktop/Views/UpdateDialog.xaml",
+                "src/AuroraLauncher.Desktop/Views/UpdateDownloadWindow.xaml",
+                "src/AuroraLauncher.Desktop/Views/UpdateApplyingWindow.xaml"
+            };
+            foreach (var file in dialogs)
+            {
+                var x = Read(file);
+                Assert(x.Contains("Background=\"{DynamicResource BgDeepBrush}\""),
+                    $"{file} 必须有不透明的主题背景，不能落到系统灰色");
+                Assert(x.Contains("Foreground=\"{DynamicResource TextBrush}\""),
+                    $"{file} 必须显式设置主题正文色");
+                Assert(!x.Contains("{DynamicResource TextMutedBrush}"),
+                    $"{file} 的弹窗正文不得使用低对比次色");
+            }
+
+            var close = Read("src/AuroraLauncher.Desktop/Views/ClosePromptWindow.xaml");
+            Assert(close.Contains("Foreground=\"{DynamicResource TextBodyBrush}\"") &&
+                   close.Contains("记住我的选择"), "关闭弹窗的正文与复选项都要用高对比画刷");
+            var apply = Read("src/AuroraLauncher.Desktop/Views/UpdateApplyingWindow.xaml");
+            Assert(!apply.Contains("#FF8A8A") && !apply.Contains("#3A3E58"),
+                "错误色与边框色必须走主题画刷，不能在深浅主题下失效");
+        });
+
         Console.WriteLine($"\n=== Result: {_passed} passed, {_failed} failed, {_skipped} skipped ===");        Environment.Exit(_failed == 0 ? 0 : 1);
     }
 }
